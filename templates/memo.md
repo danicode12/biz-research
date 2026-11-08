@@ -27,8 +27,11 @@ _Run <run>, <date>. Every number cites a ledger ID; IDs resolve in ledger.csv._
 
 <Cite the ledger IDs for each threshold in the Source column; resolve.py checks every number. Thresholds that are your own judgment carry `[J]`, e.g. `below 85 [J]`.>
 
+## What changed since the last version
+<"First version", or what changed and why: new evidence, revised judgments, and the IDs behind them.>
+
 ## Method
-<Searches run, sources screened and kept, abstentions (not_found rows), verification results by verdict. State Method counts in words ("about forty searches"), or leave them out: they are not evidence, and resolve.py blocks any uncited digit.>
+<Searches run, sources screened and kept, abstentions (not_found rows), verification results by verdict, the source mix. Cite every count: `[run:<key>]` for a run statistic (`893 rows supported [run:verified_supported]`; `resolve.py RUN --stats` lists the keys) or a calc ID. A count in words needs a citation too.>
 
 ## Residue
 - Open questions:

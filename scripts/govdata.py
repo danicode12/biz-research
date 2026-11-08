@@ -11,7 +11,7 @@ import urllib.parse
 
 from common import key, run_dir
 from fetch import http_get, save
-from ledger_add import add
+from ledger_add import add, job_items
 
 
 class DataError(RuntimeError):
@@ -72,8 +72,15 @@ def _get(url):
 
 def pull(run, job, recipe, **p):
     run = run_dir(run)
+    if not p.get("item"):  # every row of a pull serves its datapull job's item
+        served = job_items(run, job)
+        if len(served) > 1:
+            raise DataError(f"job {job} serves {', '.join(served)}: pass --item with the one this pull serves")
+        p["item"] = served[0] if served else None
     if recipe == "qcew":
         url = qcew_url(p["year"], p["qtr"], p["industry"])
+        annual = str(p["qtr"]).lower() == "a"
+        as_of = f"{p['year']} annual average" if annual else f"{p['year']}Q{p['qtr']}"
         body = _get(url)
         row = parse_qcew(body, p.get("area", "72000"), p.get("own", "5"))
         line = next(l for l in body.splitlines() if l.startswith(f'"{row["area_fips"]}","{row["own_code"]}"'))
@@ -81,13 +88,19 @@ def pull(run, job, recipe, **p):
         base = {"publisher": "U.S. Bureau of Labor Statistics", "origin": "BLS QCEW", "reliability": "A",
                 "url": url, "query_url": url, "snapshot": snap["path"], "quote": line[:300], "route": "api",
                 "locator": f"area_fips={row['area_fips']} own_code={row['own_code']}",
-                "as_of": f"{p['year']}Q{p['qtr']}", "geo": row["area_fips"]}
-        tag = f"NAICS {p['industry']}, area {row['area_fips']}, {p['year']}Q{p['qtr']}, ownership {row['own_code']}"
-        facts = [(f"Establishments, {tag}", row["qtrly_estabs"], "establishments"),
-                 (f"Employment (third month of quarter), {tag}", row["month3_emplvl"], "employees"),
-                 (f"Average weekly wage, {tag}", row["avg_wkly_wage"], "USD"),
-                 (f"Total quarterly wages, {tag}", row["total_qtrly_wages"], "USD")]
-        estabs, flag = row["qtrly_estabs"], row.get("disclosure_code", "").strip()
+                "as_of": as_of, "geo": row["area_fips"]}
+        tag = f"NAICS {p['industry']}, area {row['area_fips']}, {as_of}, ownership {row['own_code']}"
+        if annual:  # qtr "a" files name their columns annual_avg_* / total_annual_*
+            facts = [(f"Establishments (annual average), {tag}", row["annual_avg_estabs"], "establishments"),
+                     (f"Annual average employment, {tag}", row["annual_avg_emplvl"], "employees"),
+                     (f"Average weekly wage, {tag}", row["annual_avg_wkly_wage"], "USD"),
+                     (f"Total annual wages, {tag}", row["total_annual_wages"], "USD")]
+        else:
+            facts = [(f"Establishments, {tag}", row["qtrly_estabs"], "establishments"),
+                     (f"Employment (third month of quarter), {tag}", row["month3_emplvl"], "employees"),
+                     (f"Average weekly wage, {tag}", row["avg_wkly_wage"], "USD"),
+                     (f"Total quarterly wages, {tag}", row["total_qtrly_wages"], "USD")]
+        estabs, flag = facts[0][1], row.get("disclosure_code", "").strip()
     elif recipe == "cbp":
         state = p.get("state", "72")
         public = cbp_url(p["year"], p["naics"], state, with_key=False)

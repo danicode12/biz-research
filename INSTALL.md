@@ -3,8 +3,8 @@
 Work through the steps in order and report each step's result to the user. Wherever a step says **Ask the user**, stop, ask, and wait for the answer. Shell variables do not persist between your commands, so substitute the absolute install path for `$S` in every command.
 
 ## Before step 1: prerequisites
-- `python3 --version` must print 3.10 or newer. If not, **Ask the user** to approve `brew install python`, then re-check.
-- `brew --version` (Homebrew). If `brew` is not installed, **Ask the user** whether to install it. Homebrew is needed for the optional document tools and for a newer Python.
+- `python3 --version` must print 3.10 or newer. On a fresh Mac, `python3` may instead open a dialog to install the Command Line Tools: **Ask the user** to click Install and wait for it, then re-check. If the version is older, **Ask the user** to approve `brew install python`, then re-check. If it still prints the old version, this shell has not picked up Homebrew's Python: **Ask the user** to restart Claude Code and say "continue INSTALL.md before step 1".
+- `brew --version` (Homebrew). If `brew` is not installed, **Ask the user** whether to install it. Homebrew is needed for the optional document tools and for a newer Python. Its installer asks for the user's Mac password, so the user runs it in Terminal: `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`.
 - `gh auth status` must show a logged-in account. The repo is private. If `gh` is missing, **Ask the user** to approve `brew install gh`, then re-check. If gh is not logged in, **Ask the user** to run `gh auth login` (or to give you SSH access to GitHub).
 - If `git clone` in step 1 fails with an auth or 404 error, stop and **Ask the user** to get collaborator access from the owner (danicode12).
 
@@ -17,6 +17,8 @@ The repo is private: `https://github.com/danicode12/biz-research`.
 - To update later: `git -C <install path> pull`
 - If the clone fails with an authentication error and `gh auth status` shows you are logged in, run `gh auth setup-git` and retry once. As an alternative, use `gh repo clone danicode12/biz-research <path>`. Only if it still fails (auth error or 404): **Ask the user** for collaborator access from danicode12.
 - A symlink works too: if the clone lives elsewhere, `ln -s <clone path> ~/.claude/skills/biz-research`. Step 4 then covers both the installed path and the resolved path.
+- The usage and auto-resume mod (`hooks/`) loads automatically from the skills folder, so there is nothing to install or enable. Never also install the skill as a marketplace plugin or name it in `CLAUDE_CODE_PLUGIN_DIRS`: the skill keeps its bare name, but the other copy's mod and code run instead of this one (and the skill is also listed as `/biz-research:biz-research`).
+- A project-level install (`<project>/.claude/skills/biz-research`) loads the mod and the `biz-research:*` agents only once that folder is trusted. Only the user can grant that: step 6 asks them to do it.
 
 `S` = the absolute install path. Write it into every later command.
 
@@ -31,14 +33,18 @@ Run `python3 $S/scripts/setup.py install`. It creates `$S/.venv` with openpyxl a
 - `brew install tesseract tesseract-lang` (OCR, including Spanish)
 - `brew install --cask libreoffice` (recalculating Excel models)
 
-If the user declines one, step 7 shows FAIL for that tool. That is acceptable only for poppler, tesseract and LibreOffice in M1, because document processing arrives in M3.
+If the user declines one, step 7 shows FAIL for that tool. That is acceptable for poppler and tesseract until documents arrive in M3. LibreOffice builds the xlsx models of Deep runs: if the user declines it, step 7's soffice and LibreOffice lines FAIL, which you ACCEPT after telling the user that runs then cannot build an xlsx model (the analyst reports it as a gap).
+If the LibreOffice recalc check times out on its first run, open LibreOffice once from Finder (a freshly installed app waits behind macOS's Gatekeeper prompt).
 
 ## 4. Configure the project that will hold research
 Run from the root of the project that will hold research: `python3 $S/scripts/setup.py configure .`. If it is unclear which project will hold research (for example, you are in the home folder), **Ask the user** first. This writes `.claude/settings.local.json`:
 - env: 100k web searches per session, 64 concurrent subagents, 64 workflow agents
 - `workflowSizeGuideline: unrestricted`
 - allow rules: WebSearch, WebFetch, Workflow, the Firecrawl search/scrape tools, `Edit(research/**)`, caffeinate, and `python3 <S>/scripts/*` and `<S>/.venv/bin/python *` for both the installed path and the resolved (symlink-free) path
-- deny rules: agents can't edit the files that only scripts write
+- deny rules: agents can't edit the files that only scripts write, or the skill folder itself
+- `additionalDirectories`: the skill folder (both path forms), because the Workflow tool runs `<S>/engine/wave.js` by path only from the project or an added directory
+- `enabledPlugins`: if this install's `config/local.json` (never committed) lists `"disable_plugins_in_research_projects": ["name@marketplace"]`, those plugins are turned off in this project only, never in the user's own settings. Use it for a plugin whose hook adds instructions to every subagent that work against thorough research (for example a "be minimal" coding style). Ask the user before adding one. `setup.py check` prints a WARNING naming any enabled plugin, or settings hook, whose `SubagentStart` or `UserPromptSubmit` hook adds text to every subagent or prompt. `setup.py configure <project> --disable-plugin <id>` turns one off in that project only.
+- creates the project's research/ folder and its .biz-research marker (the mod acts only in a project that has it)
 
 It never writes `autoContinueAtUsageLimit` into project settings (there, it turns auto-continue off).
 
@@ -54,23 +60,37 @@ If `plugin install` asks for a confirmation the agent cannot give, **Ask the use
 You cannot do these yourself. Deliver ALL of the following to the user in ONE message, before the restart:
 - (a) Restart Claude Code: open a new session in this project, so the step 4 env values and the new plugin load.
 - (b) In the new session, run `/mcp`, choose firecrawl and authenticate (interactive browser OAuth). The Hobby plan ($19/mo) or higher is recommended; the free plan's 10 requests/min throttles parallel research.
-- (c) Then say in the new session: **"continue INSTALL.md at step 7, skill installed at <S>"**, with the real absolute install path filled in for `<S>`. Wait for the user before going on.
+- (c) Only if the skill was installed for one project only (`<project>/.claude/skills/biz-research`): before restarting, run `<claude>` (the CLI from step 2) once in a terminal in that project folder and answer "Yes, I trust this folder". Without that trust the mod and the `biz-research:*` agents do not load.
+- (d) Then say in the new session: **"continue INSTALL.md at step 7, skill installed at <S>"**, with the real absolute install path filled in for `<S>`. If this restart was requested by step 7 (a retry), the message is **"continue INSTALL.md at step 7 (retry), skill installed at <S>"**. Wait for the user before going on.
 
 Note for the resuming agent: if the path was not given, look for `~/.claude/skills/biz-research/INSTALL.md`, then `<project>/.claude/skills/biz-research/INSTALL.md`.
 
 Other keys and accounts:
 - **Census and FRED:** free shared keys ship in `$S/config/shared-keys.env`. Personal keys named `CENSUS_API_KEY` and `FRED_API_KEY` in `~/.claude/settings.json` → `"env"` override them.
-- **Optional:** `JINA_API_KEY` in the same `"env"` raises Jina Reader's limits.
+- **Recommended for Deep and Campaign:** `JINA_API_KEY` (a free key from jina.ai) in the same `"env"`: without it, fetch.py paces Jina Reader to about 20 reads a minute across the project's agents. `BIZR_CONTACT` (the user's email) in the same `"env"`: fetch.py names it in its User-Agent, which sec.gov and bls.gov require of scripts. It is sent to every site fetch.py reads, as crawlers do, and nothing sets it by default. **Ask the user** before adding either.
 - **Privacy:** before using confidential company documents, check claude.ai → Settings → Privacy (model training).
 
 ## 7. Verify
-Run `python3 $S/scripts/setup.py verify .` from the root of the configured project. The official-data check needs network access to BLS, Census and FRED. Every line must PASS, except that poppler (pdftotext), tesseract (+ Spanish) and LibreOffice (soffice) may FAIL in M1 if the user declined Homebrew. In that case `verify` exits non-zero, and that is expected. The lines are:
+Run `python3 $S/scripts/setup.py verify .` from the root of the configured project, in the session started in step 6. The official-data check needs network access to BLS, Census and FRED. Every line must PASS, with two kinds of accepted exception: poppler (pdftotext), tesseract (+ Spanish) and LibreOffice (soffice, and the recalculation line) may FAIL if the user declined them in step 3, and the usage mod line may FAIL in the accepted cases below. Then `verify` exits non-zero, and that is expected. The lines are:
 - preflight
 - the venv
 - pdftotext, tesseract (+ Spanish), soffice
 - the official-data known-answer tests
+- the usage mod: the usage file was written in this session. If it FAILs, run `python3 $S/scripts/setup.py check .` and act on each WARNING line once. Do not loop on restarts: **if the message that brought you to step 7 says "(retry)", one restart already happened, so ACCEPT any remaining usage-mod FAIL (as in the "switched off" case below), tell the user, and continue.** Otherwise:
+  - `disableAllHooks is true in <file>`: **Ask the user** to remove it from that settings file, then restart with the step 6 (d) "(retry)" message. If the user declines, ACCEPT the FAIL as in the "switched off" case below.
+  - `project-level install ... trusted`: **Ask the user** to run `<claude>` in a terminal in that folder and answer "Yes, I trust this folder" (step 6 (c)), then restart with the step 6 (d) "(retry)" message. If the user declines, ACCEPT the FAIL as in the "switched off" case below.
+  - `CLAUDE_CODE_PLUGIN_DIRS names ...` or `a marketplace plugin named biz-research is installed`: **Ask the user** to remove the `CLAUDE_CODE_PLUGIN_DIRS` entry (process env or `~/.claude/settings.json` env) or to uninstall the plugin (`<claude> plugin uninstall biz-research@<marketplace>`), then restart with the step 6 (d) "(retry)" message. If the user declines, ACCEPT the FAIL as in the "switched off" case below and say that the other copy's mod runs instead of this one.
+  - `hooks modules look switched off for this account` or `managed settings allow only managed hooks`: ACCEPT the FAIL and continue. The account or an organization policy turns hooks modules off, so nothing here can fix it. It means no proactive pause before a usage limit and no auto-resume. After a limit, the user says "continue biz-research <run>" in a session (terminal sessions also have Claude Code's native auto-continue). The skill still works, and usage never limits scope.
+  - `this copy is not the one at ~/.claude/skills/biz-research`: the install is not where the skills folder looks. Fix step 1 (clone or symlink there).
+  - No WARNING explains it: **Ask the user** to restart once with the step 6 (d) "(retry)" message (the usage file appears after the first hooks-module load). In the retry session, the "(retry)" rule above applies: ACCEPT and continue.
+- `engine/wave.js` passes the workflow-script checks
+- LibreOffice recalculates a test workbook
 
-Then do the AGENT CHECKS it prints: one WebSearch, and one Firecrawl search. Fix each FAIL with the hint printed next to it. If the Firecrawl search fails with an unknown-tool or auth error, return to step 6.
+Step 7's verify ends when every line other than the mod line PASSes (apart from the declined Homebrew tools, LibreOffice included) and the mod line either PASSes or shows one of the accepted cases above.
+
+Then do the AGENT CHECKS it prints: one WebSearch, one Firecrawl search, and AGENT CHECK 3, the engine smoke run. For AGENT CHECK 3, call the Workflow tool with the printed scriptPath and args, then run the printed `setup.py smoke-check` command, which must print PASS. Fix each FAIL with the hint printed next to it. If the Firecrawl search fails with an unknown-tool or auth error, return to step 6.
 
 ## 8. Use it
 In the configured project: `/biz-research <your question>`. Or ask a business research question in plain language.
+
+**Deep and Campaign runs need auto mode.** Tell the user: before approving a Deep or Campaign plan, switch the session's permission mode to auto (the mode selector below the prompt box, or Shift+Tab). The run's workflow agents cannot answer permission prompts, and the project's allow rules cover only the skill's own scripts, so in any other mode the agents stall. A Quick run works in any mode, with more prompts.

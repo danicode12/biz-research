@@ -75,6 +75,55 @@ class CommonTest(unittest.TestCase):
             common.append_jsonl(p, {"n": 2})
             self.assertEqual(common.read_jsonl(p), [row, {"n": 2}])
 
+    def test_parse_iso(self):
+        self.assertEqual(common.parse_iso("2026-11-08T09:00:00Z").isoformat(), "2026-11-08T09:00:00+00:00")
+        self.assertEqual(common.parse_iso("2026-11-08T09:00:00").isoformat(), "2026-11-08T09:00:00+00:00")
+        self.assertIsNone(common.parse_iso("nope"))
+        self.assertIsNone(common.parse_iso(None))
+
+    def test_process_start_ignores_locale_and_timezone(self):
+        # the lock compares start times across sessions; a different locale or TZ must not make a live owner look dead
+        with mock.patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8", "TZ": "Asia/Tokyo"}):
+            a = common.process_start(os.getpid())
+        with mock.patch.dict(os.environ, {"LC_ALL": "C", "TZ": "UTC"}):
+            b = common.process_start(os.getpid())
+        self.assertIsNotNone(a)
+        self.assertEqual(a, b)
+
+    def test_claude_process_walks_up_from_the_shell(self):
+        ps = {"100": "200 /bin/zsh -c ls\n"}
+
+        def fake_run(cmd, **kw):
+            pid = cmd[-1]
+            if "ppid=,args=" in cmd:
+                return mock.Mock(stdout=ps.get(pid, ""))
+            return mock.Mock(stdout="Sun Nov  8 01:00:00 2026\n" if pid == "200" else "")
+        for claude in ("1 /Users/x/native-binary/claude --resume\n", "1 node /opt/homebrew/bin/claude\n"):
+            ps["200"] = claude  # the native binary, or an npm install that node runs
+            with mock.patch.object(common.os, "getppid", return_value=100), \
+                    mock.patch.object(common.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(common.claude_process(), (200, "Sun Nov  8 01:00:00 2026"))
+        with mock.patch.object(common.os, "getppid", return_value=100), \
+                mock.patch.object(common.subprocess, "run", return_value=mock.Mock(stdout="")):
+            self.assertIsNone(common.claude_process())
+
+    def test_mod_files_live_in_the_research_folder_above_the_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / "research"
+            for run in (root / "2026-11-08-x", root / "_smoke" / "2026-11-08-engine-smoke"):
+                run.mkdir(parents=True)
+                self.assertEqual(common.active_path(run), root / ".active.json")
+            self.assertEqual(common.research_root(Path(d) / "run"), Path(d).resolve())  # no research/ above it
+
+    def test_plan_params_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(common.plan_params(d), {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0})
+            (Path(d) / "plan.json").write_text('{"tier": "deep", "wave_cap": 5, "usage_per_job": null}')
+            self.assertEqual(common.plan_params(d), {"tier": "deep", "wave_cap": 5, "usage_per_job": 1.0})
+            for tier, cap in (("deep", 8), ("campaign", 30)):  # every engine run has a cap, so every run ends
+                (Path(d) / "plan.json").write_text(f'{{"tier": "{tier}", "wave_cap": null}}')
+                self.assertEqual(common.plan_params(d)["wave_cap"], cap)
+
 
 if __name__ == "__main__":
     unittest.main()

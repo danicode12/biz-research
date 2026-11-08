@@ -1,0 +1,46 @@
+export const meta = {
+  name: 'biz-research-wave',
+  description: 'biz-research engine: run one wave of job files, one role-card agent per job, and return ids and counts only',
+  whenToUse: 'Launched by the biz-research conductor by scriptPath with the args status.py mark-launch prints',
+  phases: [{ title: 'Wave', detail: 'one agent per job; each agent writes its own files' }],
+}
+
+// The wave dispatches exactly the jobs it is given. It reads no files and keeps no clock: the conductor's
+// scripts decide what runs, and the agents write their results to disk. Same prompt shape and options for
+// every job of a role, so the built-in same-prefix cache stagger works.
+const ROLES = { c: 'researcher', v: 'verifier', w: 'writer', g: 'grader', f: 'gap-finder', e: 'estimator',
+  a: 'analyst', r: 'red-teamer', p: 'pilot-reviewer' }
+const KNOWN = new Set([...Object.values(ROLES), 'smoke'])
+
+phase('Wave')
+const A = typeof args === 'string' ? JSON.parse(args) : (args || {})
+const TYPED = new Set(Array.isArray(A.typed) ? A.typed : []) // roles whose biz-research:<role> type this session lists
+const skipped = []
+const work = []
+for (const j of A.jobs || []) {
+  const job = typeof j === 'string' ? { id: j } : j
+  const role = job.role || ROLES[String(job.id || '').charAt(0)]
+  if (!KNOWN.has(role) || !A.skill || !A.run) skipped.push(job.id)
+  else work.push({ ...job, role })
+}
+log(`wave ${A.wave} (${A.stamp}): ${work.length} jobs${skipped.length ? `, skipped ${skipped.join(' ')}` : ''}`)
+
+const out = await parallel(work.map(job => () => {
+  const card = job.role === 'smoke' ? `${A.skill}/engine/smoke.md` : `${A.skill}/agents/${job.role}.md`
+  const opts = { label: `${job.id} ${job.role}`, phase: 'Wave' }
+  if (TYPED.has(job.role) && job.role !== 'smoke') opts.agentType = `biz-research:${job.role}`
+  if (typeof job.model === 'string' && job.model) opts.model = job.model
+  return agent(`Read ${card} and follow it exactly. Run: ${A.run}. Job: ${job.id}. Skill folder: ${A.skill}.`, opts)
+}))
+
+const ok = []
+const failed = []
+const refused = {}
+work.forEach((job, i) => {
+  const r = out[i]
+  if (r === null || r === undefined) return failed.push(job.id)
+  ok.push(job.id)
+  // The one exception to "ids and counts only": a writer that could not save returns the memo (SKILL.md 3.8 step 2).
+  if (typeof r === 'string' && r.trimStart().startsWith('SAVE_REFUSED')) refused[job.id] = r
+})
+return { run: A.run, wave: A.wave, stamp: A.stamp, launched: work.length, ok, failed, skipped, refused }

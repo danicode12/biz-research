@@ -1,33 +1,135 @@
 """Jobs as files. A job is done only when its result validated and a done marker holds its spec hash."""
 import argparse
+import csv
 import json
+import os
 import re
+import socket
 import sys
+import urllib.parse
+from datetime import datetime, timezone
 from pathlib import Path
 
-from common import now_iso, read_jsonl, run_dir, sha256_text
+from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
+                    run_dir, run_mutex, set_active, sha256_text, write_atomic)
 from merge import SEVERITY
 
 LETTERS = {"collect": "c", "datapull": "d", "extract": "x", "verify": "v", "estimate": "e",
-           "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g"}
+           "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g", "pilotreview": "p"}
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 TERMINAL = {"complete", "not_found", "blocked"}
 MAX_ATTEMPTS = 3
+LOCK_STALE_S = 6 * 3600  # only for an owner whose process cannot be checked
+PILOT_MIN = 5  # a template with this many jobs runs a pilot first (spec 4.2)
+ADMIT_CAP = {"quick": 5, "deep": 25, "campaign": 250}  # new jobs per gap-finder round; the rest wait a round
+ADMIT_TYPES = ("collect", "estimate")
+COUNT_KEYS = ("searches", "fetched", "firecrawl_searches", "firecrawl_scrapes")  # a budget and a result's counts share them
+DEFAULT_BUDGET = {"collect": {"searches": 15, "fetched": 15, "firecrawl_searches": 10, "firecrawl_scrapes": 10},
+                  "estimate": {"searches": 10, "fetched": 10, "firecrawl_searches": 5, "firecrawl_scrapes": 5}}
+VERIFY_SIZE = 8  # claims per verifier (5-10 keeps it independent without paying per-claim overhead)
+LENSES = {"quick": ["refetch", "numbers", "contrary"], "deep": ["refetch", "numbers", "contrary", "origin"],
+          "campaign": ["refetch", "numbers", "contrary", "origin"]}
+PROPOSAL_FIELDS = ("key", "question", "mode", "scope", "exclude", "langs", "hints", "why", "geo", "as_of",
+                   "quantity", "unit", "framing", "base")  # agent-written: never role, model, template, pilot or not_before
 VERDICTS = SEVERITY + ["unverified"]
+GRADE_KINDS = ("writing", "evidence", "analysis", "unfixable")
+SEVERITIES = ("critical", "minor")
 
 
 def _dir(run):
     return run_dir(run) / "jobs"
 
 
+def template(run, name):
+    """The current version of RUN/templates/<name>.json, or None."""
+    try:
+        t = json.loads((run_dir(run) / "templates" / f"{name}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return t if isinstance(t, dict) else None
+
+
+def set_template(run, name, body):
+    """Write a template. A changed body bumps the version, keeps the old file, logs the changed fields,
+    and moves the template's jobs to the new version so they run again."""
+    if not NAME_RE.fullmatch(name or ""):
+        raise ValueError("template names are lowercase letters, digits and dashes")
+    body = {k: v for k, v in body.items() if k not in ("name", "version")}
+    if body.get("type") not in LETTERS:
+        raise ValueError(f"a template needs a job type: one of {sorted(LETTERS)}")
+    d = run_dir(run) / "templates"
+    d.mkdir(parents=True, exist_ok=True)
+    cur = template(run, name)
+    if cur is None:
+        version, changed = 1, sorted(body)
+    else:
+        old = {k: v for k, v in cur.items() if k not in ("name", "version")}
+        if old == body:
+            return {"name": name, "version": cur["version"], "changed": []}
+        if old.get("type") != body["type"]:
+            raise ValueError("a template's job type never changes: make a new template")
+        busy = sorted(j for j in in_flight(run) if _spec(run, j).get("template") == name)
+        if busy:
+            raise ValueError(f"{name}'s jobs {' '.join(busy)} are in flight: change it after status.py mark-done")
+        version = cur["version"] + 1
+        changed = sorted(k for k in set(old) | set(body) if old.get(k) != body.get(k))
+        (d / f"{name}.v{cur['version']}.json").write_text(json.dumps(cur, indent=2, ensure_ascii=False))
+        log_event(run, "template", f"{name} v{cur['version']} -> v{version}: changed {', '.join(changed)}")
+    (d / f"{name}.json").write_text(json.dumps({"name": name, "version": version, **body}, indent=2, ensure_ascii=False))
+    refresh(run)
+    return {"name": name, "version": version, "changed": changed}
+
+
+def refresh(run):
+    """Move jobs made from an edited template to its current version: their spec hash changes, so they run again."""
+    out = []
+    for j in all_ids(run):
+        p = _dir(run) / f"{j}.json"
+        try:
+            s = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError as e:  # a hand edit (a send-back) that broke the JSON: say which file
+            raise ValueError(f"{p} is not valid JSON ({e}): fix that edit") from None
+        tpl = template(run, s["template"]) if s.get("template") else None
+        if tpl and s.get("template_version") != tpl["version"]:
+            s["template_version"] = tpl["version"]
+            write_atomic(p, json.dumps(s, indent=2, ensure_ascii=False))  # pilot reviewers may refresh at once
+            out.append(j)
+    if out:
+        log_event(run, "template", f"moved to the current template version: {' '.join(out)}")
+    return out
+
+
 def new_job(run, jtype, spec):
     d = _dir(run)
     d.mkdir(parents=True, exist_ok=True)
+    version = spec.get("template_version", 1)
+    if spec.get("template"):
+        tpl = template(run, spec["template"])
+        if tpl is None or tpl.get("type") != jtype:
+            raise ValueError(f"no {jtype} template named {spec['template']!r}: create it with jobs.py template")
+        version = tpl["version"]
+    if jtype == "gapfind":  # the state it plans from (stoprule.py rule a), always computed, never passed in
+        spec = {**spec, "coverage_unmet": _unmet(run)}
     letter = LETTERS[jtype]
-    n = max((int(p.stem[1:]) for p in d.glob(f"{letter}*.json") if re.fullmatch(rf"{letter}\d+", p.stem)), default=0) + 1
-    jid = f"{letter}{n:02d}"
-    job = {**spec, "id": jid, "type": jtype, "template_version": spec.get("template_version", 1), "created": now_iso()}
-    (d / f"{jid}.json").write_text(json.dumps(job, indent=2, ensure_ascii=False))
-    return jid
+    while True:
+        n = max((int(p.stem[1:]) for p in d.glob(f"{letter}*.json") if re.fullmatch(rf"{letter}\d+", p.stem)), default=0) + 1
+        jid = f"{letter}{n:02d}"
+        job = {**spec, "id": jid, "type": jtype, "template_version": version, "created": now_iso()}
+        try:
+            with (d / f"{jid}.json").open("x", encoding="utf-8") as f:  # O_EXCL: a parallel `new` took it -> next id
+                f.write(json.dumps(job, indent=2, ensure_ascii=False))
+            return jid
+        except FileExistsError:
+            continue
+
+
+def _unmet(run):
+    """Mandatory evidence items merge-summary.json lists as unmet, or None before the first merge."""
+    try:
+        ms = json.loads((run_dir(run) / "verification" / "merge-summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return [i for i in ms.get("mandatory_unmet") or [] if i not in DELIVERABLE_ITEMS]
 
 
 def spec_hash(run, jid):
@@ -52,8 +154,61 @@ def all_ids(run):
     return sorted(p.stem for p in _dir(run).glob("*.json") if re.fullmatch(r"[a-z]\d+", p.stem))
 
 
+def fail(run, jid, reason):
+    """Mark a job failed for its current spec; it is listed as a gap."""
+    _marker(run, jid, "failed").write_text(f"{spec_hash(run, jid)}\n{reason}")
+
+
 def pending(run):
+    refresh(run)
     return [j for j in all_ids(run) if not is_done(run, j) and not is_failed(run, j)]
+
+
+def proposals_problem(run, jid):
+    """'' if analysis/<jid>.proposals.json is a valid proposals file (no length cap: a round may need many jobs)."""
+    p = run_dir(run) / "analysis" / f"{jid}.proposals.json"
+    try:
+        text = p.read_text(encoding="utf-8")
+        obj = json.loads(text)
+    except (OSError, ValueError):
+        return f"analysis/{jid}.proposals.json is missing or not JSON"
+    props = obj.get("proposals") if isinstance(obj, dict) else None
+    if not isinstance(props, list) or not all(isinstance(x, dict) for x in props):
+        return 'the proposals file needs {"proposals": [{...}, ...]}'
+    return ""
+
+
+def grade_problem(run, jid):
+    """'' if verification/<jid>.grade.json is consistent: every failure has an item, a kind and a severity; every
+    checklist item has pass true or false; an item fails exactly when it has a critical failure; and the grade passes
+    exactly when no failure is critical and resolve was clean."""
+    try:
+        g = json.loads((run / "verification" / f"{jid}.grade.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"verification/{jid}.grade.json is missing or not JSON"
+    if not (isinstance(g, dict) and isinstance(g.get("items"), list) and isinstance(g.get("failures"), list)):
+        return "grade.json needs an items list and a failures list"
+    fails = g["failures"]
+    if not all(isinstance(f, dict) and isinstance(f.get("item"), str) and f.get("kind") in GRADE_KINDS
+               and f.get("severity") in SEVERITIES for f in fails):
+        return (f"every failure needs item, kind ({'|'.join(GRADE_KINDS)}) and severity ({'|'.join(SEVERITIES)})")
+    items = {i.get("id"): i.get("pass") for i in g["items"] if isinstance(i, dict)}
+    try:
+        ids = [c["id"] for c in json.loads((run / "checklist.json").read_text(encoding="utf-8"))]
+    except (OSError, ValueError, KeyError, TypeError):
+        ids = []
+    missing = [i for i in ids if not isinstance(items.get(i), bool)]
+    if missing:
+        return f"items needs pass true or false for every checklist item: missing {', '.join(missing)}"
+    critical = {f["item"] for f in fails if f["severity"] == "critical"}
+    wrong = sorted(str(i) for i, p in items.items() if isinstance(p, bool) and p == (i in critical))
+    if wrong:
+        return f"items {', '.join(wrong)}: an item fails exactly when it has a critical failure"
+    should = not critical and g.get("resolve_clean") is True
+    if g.get("pass") is not should:
+        return (f"pass must be {'true' if should else 'false'}: a grade passes exactly when no failure is critical "
+                "and resolve_clean is true")
+    return ""
 
 
 def check_result(run, jid):
@@ -69,9 +224,9 @@ def check_result(run, jid):
     status = res.get("status")
     if status not in TERMINAL:
         return f"status {status!r} is not terminal ({sorted(TERMINAL)})"
-    if status == "not_found" and not res.get("searches"):
+    if status == "not_found" and not (isinstance(res.get("searches"), list) and res["searches"]):
         return "not_found needs the searches run"
-    if status == "blocked" and not res.get("routes"):
+    if status == "blocked" and not (isinstance(res.get("routes"), list) and res["routes"]):
         return "blocked needs the access routes tried"
     if status == "complete":
         if job["type"] in ("collect", "datapull"):
@@ -79,18 +234,52 @@ def check_result(run, jid):
             if not any(isinstance(r, dict) and r.get("state") == "found" and (r.get("snapshot") or r.get("query_url")) for r in rows):
                 return "complete needs at least one found row with a snapshot"
         else:
-            outs = res.get("outputs") or []
-            if not outs or not all((run / o).exists() for o in outs):
+            outs = res.get("outputs")
+            ok = lambda o: isinstance(o, str) and o and not Path(o).is_absolute() and ".." not in Path(o).parts
+            if not isinstance(outs, list) or not outs or not all(ok(o) and (run / o).exists() for o in outs):
                 return "complete needs existing output files listed in 'outputs'"
+            if job["type"] == "write" and isinstance(job.get("brief"), str) and job["brief"] not in outs:
+                return (f"list both deliverables in 'outputs': {job.get('deliverable')} and {job['brief']} "
+                        "(the owner brief is part of the write job)")
+            if job["type"] == "gapfind" and (why := proposals_problem(run, jid)):
+                return why
+            if job["type"] == "grade" and (why := grade_problem(run, jid)):
+                return why
+            if job["type"] == "estimate":  # engine §3.8 feeds `estimate` to calc.py --agg: never another job's row
+                est = res.get("estimate")
+                mine = [r for r in read_jsonl(run / "evidence" / f"{jid}.jsonl") if isinstance(r, dict) and r.get("id") == est]
+                if not (isinstance(est, str) and mine and mine[0].get("type") == "INFERENCE"
+                        and str(mine[0].get("method") or "").startswith("estimate:")):
+                    return (f"'estimate' must be the ID of your own estimate row in evidence/{jid}.jsonl "
+                            "(type INFERENCE, method starting 'estimate:')")
             if job["type"] == "verify":
-                vs = read_jsonl(run / "verification" / f"{jid}.verdicts.jsonl")
-                if not any(isinstance(v, dict) and isinstance(v.get("id"), str) and v.get("verdict") in VERDICTS
-                           for v in vs):
+                vs = [v for v in read_jsonl(run / "verification" / f"{jid}.verdicts.jsonl")
+                      if isinstance(v, dict) and isinstance(v.get("id"), str) and v.get("verdict") in VERDICTS]
+                if not vs:
                     return f"verification/{jid}.verdicts.jsonl needs lines with an id and a verdict in {VERDICTS}"
+                missing = [c for c in job.get("claims") or [] if c not in {v["id"] for v in vs}]
+                if missing:
+                    return (f"no verdict for {', '.join(missing)}: write a line for every claim and lens "
+                            "(verdict unverified, with the reason, if you could not check it)")
+                have = {(v["id"], v.get("lens")) for v in vs}
+                lenses = [x for x in job.get("lenses") or [] if isinstance(x, str)]
+                gaps = [f"{c} {x}" for c in job.get("claims") or [] for x in lenses if (c, x) not in have]
+                if gaps:
+                    return (f"no verdict line for {', '.join(gaps[:10])}{' and more' if len(gaps) > 10 else ''}: write "
+                            "one line per claim and lens (verdict unverified, with the reason, for a lens you could not apply)")
     return ""
 
 
-def validate(run, jid):
+def in_flight(run):
+    """The jobs of the wave that was launched and not yet marked done (RUN/waves.jsonl)."""
+    ws = read_jsonl(run_dir(run) / "waves.jsonl")
+    done = {w.get("wave") for w in ws if w.get("event") == "done"}
+    return {j for w in ws if w.get("event") == "launch" and w.get("wave") not in done for j in w.get("jobs") or []}
+
+
+def validate(run, jid, count=True):
+    """Accept a result, or reject it and count an attempt. count=False (a wave a usage limit may have cut):
+    the bad result is set aside and costs no attempt."""
     d = _dir(run)
     rp = d / f"{jid}.result.json"
     if not rp.exists():
@@ -103,15 +292,255 @@ def validate(run, jid):
     if not reason:
         _marker(run, jid, "done").write_text(h)
         return True, "done"
+    if not count:
+        rp.replace(d / f"{jid}.result.rejected-limit.json")
+        return False, f"not counted (a usage limit may have cut the agent): {reason}"
     att = _marker(run, jid, "attempts")
     prev, _, ph = att.read_text().partition(" ") if att.exists() else ("0", "", "")
-    n = (int(prev) if ph.strip() == h else 0) + 1
+    n = (int(prev) if prev.isdigit() and ph.strip() == h else 0) + 1  # a corrupt count restarts at 1
     att.write_text(f"{n} {h}")
     rp.replace(d / f"{jid}.result.rejected-{n}.json")  # consume: the agent must write a fresh result
     if n >= MAX_ATTEMPTS:
-        _marker(run, jid, "failed").write_text(f"{h}\n{reason}")
+        fail(run, jid, reason)
         return False, f"failed after {n} attempts: {reason}"
     return False, f"attempt {n}: {reason}"
+
+
+def _spec(run, jid):
+    return json.loads((_dir(run) / f"{jid}.json").read_text(encoding="utf-8"))
+
+
+def _result(run, jid):
+    try:
+        return json.loads((_dir(run) / f"{jid}.result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def effective_spec(run, jid):
+    """The job's spec over its template's fields (items, langs, geo, hints, ...): what its agent works from."""
+    s = _spec(run, jid)
+    return {**(template(run, s["template"]) or {}), **s} if s.get("template") else s
+
+
+def has_result(run, jid):
+    """A result written for the current spec. One older than the spec (a template bump, a send-back) is stale."""
+    rp = _dir(run) / f"{jid}.result.json"
+    return rp.exists() and rp.stat().st_mtime_ns >= (_dir(run) / f"{jid}.json").stat().st_mtime_ns
+
+
+def launchable(run, now=None):
+    """What the next wave may run: pending jobs an agent runs (not datapull), with no result waiting for
+    validation, past their not_before time, and not held back by an unfinished template pilot."""
+    run = run_dir(run)
+    now = now or datetime.now(timezone.utc)
+    pend = pending(run)
+    specs = {j: _spec(run, j) for j in all_ids(run)}
+    ready = []
+    for j in pend:
+        nb = parse_iso(specs[j].get("not_before")) if specs[j].get("not_before") else None
+        if specs[j]["type"] == "datapull" or has_result(run, j) or (nb and nb > now):
+            continue
+        ready.append(j)
+    held, review = set(), []
+    if plan_params(run)["tier"] != "quick":
+        by_t = {}
+        for j, s in specs.items():
+            if s.get("template"):
+                by_t.setdefault(s["template"], []).append(j)
+        reviews = {s.get("reviews"): j for j, s in specs.items() if s["type"] == "pilotreview"}
+        for t, ids in by_t.items():
+            rj = reviews.get(t)
+            if len(ids) < PILOT_MIN or (rj and (is_done(run, rj) or is_failed(run, rj))):
+                continue
+            pilots = [j for j in ids if specs[j].get("pilot")] or ids[:3 if len(ids) >= 10 else 2]
+            if all(is_done(run, j) or is_failed(run, j) for j in pilots):
+                held |= set(ids)  # the pilot ran: hold the fan-out until its review is done
+                if not rj:
+                    review.append(t)
+            else:
+                held |= set(ids) - set(pilots)
+                held |= {rj} if rj else set()  # a review created early waits for the pilot it reviews
+    # a writer or grader never runs beside work that can still change what it reads (B F8): it waits until every other
+    # agent job (collect, verify, estimate, analyze, red team...) is done or failed; a grader also waits for the writer
+    others = [j for j in pend if specs[j]["type"] not in ("write", "grade", "datapull")]
+    writing = [j for j in pend if specs[j]["type"] == "write"]
+    for j in ready:
+        t = specs[j]["type"]
+        if (t in ("write", "grade") and others) or (t == "grade" and writing):
+            held.add(j)
+    # planner jobs first: the room fit trims to goes to the gap-finder and pilot reviews before collect jobs
+    launch = sorted((j for j in ready if j not in held), key=lambda j: j[0] not in "pf")
+    return {"launch": launch, "held": [j for j in ready if j in held], "needs_review": review}
+
+
+def over_budget(run, jid):
+    """'' or 'c04: searches 15 of 12, fetched 26 of 16' for a finished job whose result counts passed its budget (an
+    older spec's `fetches` counts as `fetched`). Logged, never rejected: the evidence is kept."""
+    spec, res = effective_spec(run, jid), _result(run, jid) or {}
+    budget = spec.get("budget") if isinstance(spec.get("budget"), dict) else {}
+    budget = {("fetched" if k == "fetches" else k): v for k, v in budget.items()}
+    counts = res.get("counts") if isinstance(res.get("counts"), dict) else {}
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    over = [f"{k} {counts[k]} of {budget[k]}" for k in COUNT_KEYS
+            if num(budget.get(k)) and num(counts.get(k)) and counts[k] > budget[k]]
+    return f"{jid}: {', '.join(over)}" if over else ""
+
+
+def admit(run, fid, accept):
+    """Create jobs from the proposals of gap-finder job `fid` that the conductor accepted ("all", or a set of
+    1-based numbers). Code checks each one, drops duplicates by ownership key, and clamps the round to the tier."""
+    run = run_dir(run)
+    if fid not in all_ids(run) or _spec(run, fid)["type"] != "gapfind":
+        raise ValueError(f"{fid} is not a gapfind job of this run")
+    if why := proposals_problem(run, fid):
+        raise ValueError(why)
+    props = json.loads((run / "analysis" / f"{fid}.proposals.json").read_text(encoding="utf-8"))["proposals"]
+    try:
+        items = {i["id"] for i in json.loads((run / "checklist.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        items = set()
+    specs = [_spec(run, j) for j in all_ids(run)]
+    keys = {s.get("key") for s in specs if s.get("key")}
+    # the cap is per gap-finder: what it already admitted counts, so a second call can't admit the deferred ones
+    cap = ADMIT_CAP.get(plan_params(run)["tier"], min(ADMIT_CAP.values())) - sum(s.get("proposed_by") == fid for s in specs)
+    out = {"created": [], "rejected": [], "invalid": [], "duplicate": [], "deferred": []}
+    for n, p in enumerate(props, 1):
+        if accept != "all" and n not in accept:
+            out["rejected"].append(n)
+            continue
+        jtype, serves, key = p.get("type", "collect"), p.get("serves"), p.get("key")
+        bad = ([] if jtype in ADMIT_TYPES else [f"type {jtype!r} is not one of {ADMIT_TYPES}"]) + \
+              ([] if isinstance(key, str) and key.strip() else ["no ownership key"]) + \
+              ([] if isinstance(serves, str) and (serves == "brief" or serves in items) else [f"serves {serves!r} is neither a checklist item nor 'brief'"]) + \
+              ([] if isinstance(p.get("question"), str) and p["question"].strip() else ["no question"])
+        if bad:
+            out["invalid"].append(f"{n}: {'; '.join(bad)}")
+        elif key in keys:
+            out["duplicate"].append(f"{n}: {key}")
+        elif len(out["created"]) >= cap:
+            out["deferred"].append(n)
+        else:
+            spec = {k: p[k] for k in PROPOSAL_FIELDS if k in p}
+            spec.update(items=[] if serves == "brief" else [serves], proposed_by=fid, budget=dict(DEFAULT_BUDGET[jtype]))
+            out["created"].append(new_job(run, jtype, spec))
+            keys.add(key)
+    log_event(run, "admit", f"{fid}: created {' '.join(out['created']) or 'none'}; rejected {out['rejected']}; "
+                            f"invalid {out['invalid']}; duplicate {out['duplicate']}; deferred {out['deferred']}")
+    return out
+
+
+def built_on(run, led):
+    """Evidence rows numbers stand on, wherever their item: every input of an INFERENCE row (calc or estimate; an
+    INFERENCE input is itself walked, as it is a ledger row too) and every analysis/model.json input. Plus every row
+    of a red-team check, analyst-gap or fix job (key "redteam:...", "analyst:..." or "fix:..."), which the analysis or
+    the memo asked for."""
+    ids = [i for r in led.values() if r.get("type") == "INFERENCE" for i in (r.get("inputs") or "").split(",") if i]
+    try:
+        model = json.loads((run / "analysis" / "model.json").read_text(encoding="utf-8"))
+        ids += [x["id"] for x in model.get("inputs") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)]
+    except (OSError, ValueError, AttributeError):
+        pass
+    checks = {j for j in all_ids(run) if str(_spec(run, j).get("key") or "").startswith(("redteam:", "analyst:", "fix:"))}
+    ids += [rid for rid, r in led.items() if r.get("job") in checks]
+    return [i for i in dict.fromkeys(ids) if (led.get(i) or {}).get("type") != "INFERENCE"
+            and (led.get(i) or {}).get("state", "found") == "found"]  # a lookup that found nothing has no claim
+
+
+def verify_history(run, adjudicate=False):
+    """(sent, misses): the claims some verify job (adjudicate: adjudicator job) holds or held, and for each claim how
+    many such jobs failed, ended blocked, or (adjudicators) finished without ruling on it."""
+    seen, misses = set(), {}
+    for j in all_ids(run):
+        s = _spec(run, j)
+        if s.get("type", "verify") != "verify" or ("adjudicate" in (s.get("lenses") or [])) != adjudicate:
+            continue
+        res = _result(run, j) if is_done(run, j) else None
+        missed = is_failed(run, j) or (isinstance(res, dict) and res.get("status") == "blocked")
+        # an adjudicator that finished but only abstained on a claim (e.g. the page refused it) gave no ruling: a miss
+        ruled = ({v.get("id") for v in read_jsonl(run / "verification" / f"{j}.verdicts.jsonl")
+                  if isinstance(v, dict) and v.get("verdict") in SEVERITY} if adjudicate and res is not None else None)
+        for c in s.get("claims") or []:
+            if missed or (ruled is not None and c not in ruled):
+                misses[c] = misses.get(c, 0) + 1
+            else:
+                seen.add(c)
+    return seen, misses
+
+
+def adjudication_over(run):
+    """Claims whose adjudication gave up: two adjudicator jobs for them failed, ended blocked or abstained, and
+    verify-batches never batches them again. Their dispute is over; the lenses' verdict stands."""
+    return {c for c, n in verify_history(run, True)[1].items() if n >= 2}
+
+
+OFFICIAL_API_HOSTS = ("api.stlouisfed.org",)  # official statistics outside .gov (FRED); fetch.py KEYED names it too
+
+
+def official_host(url):
+    """The row's URL is a government host (.gov, .gov.pr, .pr.gov) or an official statistics API: route and
+    reliability are agent-written, the host is not."""
+    try:
+        host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return host.endswith((".gov", ".gov.pr", ".pr.gov")) or host in OFFICIAL_API_HOSTS
+
+
+def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
+    """Create verify jobs for load-bearing rows no verifier has had: every row behind a mandatory item, every row a
+    number is built on or a red-team check found (built_on), plus `extra` (numbers planned for the answer). Batches interleave items, so no verifier sees one item's whole
+    story (when only one item has new rows, a batch holds only that item). adjudicate: rows verified unsupported
+    or contradicted that no adjudicator has seen yet. Claims of a verify job that failed, or that ended blocked, are
+    batched again once: after a second such job they stay unverified, so a claim no verifier can check never loops."""
+    run = run_dir(run)
+    tier = plan_params(run)["tier"]
+    led = {}
+    if (run / "ledger.csv").exists():
+        with (run / "ledger.csv").open(encoding="utf-8") as f:
+            led = {r["id"]: r for r in csv.DictReader(f)}
+    try:
+        cov = json.loads((run / "coverage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cov = []
+    seen, misses = verify_history(run, adjudicate)
+    seen |= {c for c, n in misses.items() if n >= 2}
+
+    def wanted(rid):
+        r = led.get(rid)
+        if not r or rid in seen or r.get("type") == "INFERENCE" or r.get("quote_ok") == "False":
+            return False
+        return r.get("verification") in ("unsupported", "contradicted") if adjudicate else True
+
+    # coverage lists a refuted row under `contradicted`, not `rows` (it supports nothing): it is still load-bearing
+    queues = [list(c.get("rows") or []) + list(c.get("contradicted") or []) for c in cov if c.get("mandatory")]
+    queues.append(list(extra) + built_on(run, led))
+    picked = []
+    while any(queues):
+        for q in queues:
+            while q:
+                rid = q.pop(0)
+                if rid not in picked and wanted(rid):
+                    picked.append(rid)
+                    break
+    made, size = [], max(1, size)
+    lenses = LENSES.get(tier, LENSES["deep"])
+
+    def api_row(rid):  # an official API's own data: its origin is the publisher, and the origin lens never found otherwise
+        r = led.get(rid) or {}
+        return r.get("route") == "api" and r.get("reliability") == "A" and official_host(r.get("url"))
+
+    groups = [(picked, ["adjudicate"])] if adjudicate else [
+        ([r for r in picked if not api_row(r)], lenses), ([r for r in picked if api_row(r)], [l for l in lenses if l != "origin"])]
+    for rows, lens in groups:
+        for i in range(0, len(rows), size):
+            batch = rows[i:i + size]
+            if adjudicate:
+                for m in ADJUDICATORS.get(tier, [None]):
+                    made.append(new_job(run, "verify", {"claims": batch, "lenses": lens, **({"model": m} if m else {})}))
+            else:
+                made.append(new_job(run, "verify", {"claims": batch, "lenses": lens}))
+    return made
 
 
 def summary(run):
@@ -125,27 +554,139 @@ def summary(run):
     return out
 
 
+def owner():
+    """Who is conducting: the Claude Code process (pid and start time). BIZR_OWNER overrides it (tests)."""
+    if os.environ.get("BIZR_OWNER"):
+        return {"owner": os.environ["BIZR_OWNER"], "pid": None, "start": None}
+    p = claude_process()
+    if p and p[1]:
+        return {"owner": f"claude:{p[0]}:{p[1]}", "pid": p[0], "start": p[1]}
+    return {"owner": f"host:{socket.gethostname()}", "pid": None, "start": None}
+
+
+def _alive(lk):
+    """A lock's owner still runs. A wave can take hours, so a live process never goes stale by age."""
+    if lk.get("pid"):
+        return process_start(lk["pid"]) == lk.get("start")
+    hb = parse_iso(lk.get("heartbeat"))
+    return hb is not None and (datetime.now(timezone.utc) - hb).total_seconds() < LOCK_STALE_S
+
+
+def _read_lock(run):
+    try:
+        lk = json.loads((run_dir(run) / ".lock").read_text())
+    except (OSError, ValueError):
+        return None
+    return lk if isinstance(lk, dict) else None
+
+
+def lock(run):
+    """Take or renew RUN/.lock. 'held' means another live conductor owns the run."""
+    run = run_dir(run)
+    with run_mutex(run):  # two sessions resumed at the same moment must not both take over
+        me, cur, now = owner(), _read_lock(run), now_iso()
+        if cur and cur.get("owner") != me["owner"]:
+            if _alive(cur):
+                return {"status": "held", "owner": cur["owner"], "heartbeat": cur.get("heartbeat")}
+            log_event(run, "lock", f"took over a stale lock from {cur.get('owner')} (last heartbeat {cur.get('heartbeat')})")
+            status = "took_over"
+        else:
+            status = "renewed" if cur else "acquired"
+        acquired = cur.get("acquired", now) if status == "renewed" else now
+        (run / ".lock").write_text(json.dumps({**me, "acquired": acquired, "heartbeat": now}, indent=2))
+        if not owner_paused(run):  # a wave boundary never clears the owner's pause; usage.py resume does
+            set_active(run)
+        return {"status": status, "owner": me["owner"]}
+
+
+def unlock(run):
+    """Release the lock and research/.active.json at the end of a run (only the owner can)."""
+    run = run_dir(run)
+    with run_mutex(run):
+        cur = _read_lock(run)
+        if cur and cur.get("owner") != owner()["owner"]:
+            return {"status": "held", "owner": cur["owner"]}
+        (run / ".lock").unlink(missing_ok=True)
+        try:
+            if json.loads(active_path(run).read_text()).get("run") == str(run.resolve()):
+                active_path(run).unlink()
+        except (OSError, ValueError, AttributeError):
+            pass
+    clean_captures(run)
+    return {"status": "released"}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     n = sub.add_parser("new")
     n.add_argument("run")
     n.add_argument("type", choices=sorted(LETTERS))
-    n.add_argument("spec", help="JSON string, or @path/to/spec.json")
-    for name in ("pending", "summary"):
+    n.add_argument("spec", help="JSON string, @path/to/spec.json, or @path/to/specs.jsonl (one spec per line)")
+    for name in ("pending", "summary", "lock", "unlock", "launchable"):
         sub.add_parser(name).add_argument("run")
+    t = sub.add_parser("template")
+    t.add_argument("run")
+    t.add_argument("name")
+    t.add_argument("body", help="JSON string, or @path/to/body.json (every field except name and version)")
+    ad = sub.add_parser("admit")
+    ad.add_argument("run")
+    ad.add_argument("fid", help="the gap-finder job, e.g. f02")
+    ad.add_argument("--accept", required=True, help="all, none, or proposal numbers like 1,3,4")
+    vb = sub.add_parser("verify-batches")
+    vb.add_argument("run")
+    vb.add_argument("--ids", nargs="*", default=[], help="more load-bearing IDs: numbers planned for the answer")
+    vb.add_argument("--adjudicate", action="store_true", help="adjudicate refuted load-bearing rows instead")
+    vb.add_argument("--size", type=int, default=VERIFY_SIZE)
     v = sub.add_parser("validate")
     v.add_argument("run")
     v.add_argument("ids", nargs="*", help="default: every pending job that has a result file")
     a = ap.parse_args(argv)
-    if a.cmd == "new":
-        spec = json.loads(Path(a.spec[1:]).read_text() if a.spec.startswith("@") else a.spec)
-        print(new_job(a.run, a.type, spec))
+    if a.cmd in ("new", "template"):
+        raw = a.spec if a.cmd == "new" else a.body
+        many = a.cmd == "new" and raw.startswith("@") and raw.endswith(".jsonl")  # one spec per line
+        try:
+            text = Path(raw[1:]).read_text(encoding="utf-8") if raw.startswith("@") else raw
+            objs = [json.loads(line) for line in text.split("\n") if line.strip()] if many else [json.loads(text)]
+        except (OSError, ValueError) as e:  # an unreadable file, or JSON that does not parse
+            print(f"error: the spec is not valid JSON or cannot be read ({e}); write it to a file and pass @<file>",
+                  file=sys.stderr)
+            sys.exit(2)
+        if not objs or not all(isinstance(o, dict) for o in objs):
+            print("error: each spec must be a JSON object (one per line in a .jsonl file)", file=sys.stderr)
+            sys.exit(2)
+        missing = [o["template"] for o in objs if a.cmd == "new" and o.get("template")
+                   and (template(a.run, o["template"]) or {}).get("type") != a.type]
+        if missing:  # checked before any job exists, so a rerun of the file never duplicates the lines before it
+            print(f"error: no {a.type} template named {missing[0]!r}: create it with jobs.py template", file=sys.stderr)
+            sys.exit(2)
+        try:
+            if a.cmd == "new":
+                for o in objs:
+                    print(new_job(a.run, a.type, o))
+            else:
+                print(json.dumps(set_template(a.run, a.name, objs[0])))
+        except ValueError as e:
+            sys.exit(f"error: {e}")
     elif a.cmd == "pending":
         print("\n".join(pending(a.run)))
     elif a.cmd == "summary":
         print(json.dumps(summary(a.run), indent=2))
-    else:
+    elif a.cmd == "admit":
+        try:
+            acc = "all" if a.accept == "all" else set() if a.accept == "none" else {int(x) for x in a.accept.split(",")}
+            print(json.dumps(admit(a.run, a.fid, acc), indent=2))
+        except (ValueError, OSError) as e:
+            sys.exit(f"error: {e}")
+    elif a.cmd == "verify-batches":
+        print("\n".join(verify_batches(a.run, a.ids, a.adjudicate, a.size)))
+    elif a.cmd == "launchable":
+        print(json.dumps(launchable(a.run), indent=2))
+    elif a.cmd in ("lock", "unlock"):
+        res = (lock if a.cmd == "lock" else unlock)(a.run)
+        print(json.dumps(res, indent=2))
+        sys.exit(1 if res["status"] == "held" else 0)
+    elif a.cmd == "validate":
         ids = a.ids or [j for j in pending(a.run) if (_dir(a.run) / f"{j}.result.json").exists()]
         results = {j: validate(a.run, j)[1] for j in ids}
         print(json.dumps(results, indent=2))

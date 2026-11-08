@@ -9,13 +9,15 @@ A Claude Code skill for business research: market and trend analysis, growth str
    - every claim keeps a verbatim quote from a saved page;
    - official data (BLS QCEW, Census, FRED) is pulled with provenance;
    - independent verifiers re-check the claims everything rests on.
-4. **Deliverable:** a decision memo where every number cites evidence. A script blocks delivery on any unsupported number, and an independent grader checks the result.
+4. **Deliverable:** a two-page owner brief over a decision memo, where every number cites evidence. A script blocks delivery on any unsupported number in either, and an independent grader checks both.
 
-**Install:** see [INSTALL.md](INSTALL.md). **Milestones:** M1 Quick tier (this release) → M2 Deep/Campaign engine with usage-aware pause and auto-resume → M3 company documents and confidentiality → M4 evaluation.
+**Install:** see [INSTALL.md](INSTALL.md). **Deep and Campaign runs need auto mode** (set it before approving the plan): their workflow agents can't answer permission prompts. **Milestones:** M1 Quick tier → M2 (this release) Deep and Campaign engine: waves, pilots, a stop rule in code, usage-aware pause and auto-resume, verification with adjudication, estimates, red team, xlsx model → M3 company documents and confidentiality → M4 evaluation.
 
 **Layout:**
 - `SKILL.md`: the conductor's instructions
 - `agents/`: role cards
 - `scripts/`: bookkeeping, with tests in `tests/`
+- `engine/wave.js`: the wave workflow (launched by file path)
+- `hooks/`: the mod: usage file, auto-resume, raw Firecrawl capture
 - `references/`, `playbooks/`, `templates/`
 - `config/shared-keys.env`: free shared keys (private repo only)

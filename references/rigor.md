@@ -22,6 +22,8 @@ Write the term, its range and a point estimate: "likely (55–80%), ~70%". Never
 ## Confidence (a separate sentence)
 High, moderate or low, naming what drives it: source quality, agreement between independent origins, directness, and the assumptions it depends on. Example: "Confidence is moderate: two independent official series agree, but both stop in 2025."
 
+Confidence follows the weakest load-bearing input. If the answer rests on a judgment number (`[J]`), a benchmark borrowed from another geography or customer universe, or a row no verifier supported, confidence is low unless independent evidence corroborates it. When parts of the answer differ, say so: "moderate on the industry trend, low on the go/no-go".
+
 ## Judgment numbers [J]
 Numbers that are the analyst's own judgment (scenario ranges, indicator thresholds, estimates without a source) carry `[J]` right after the number or its unit words (`2–3% a year [J]`, `below 85 [J]`) and are justified in the same paragraph. `resolve.py` lists them for the grader instead of blocking delivery. Never mark a sourced fact `[J]`: it needs a ledger ID. ICD probability bands need no `[J]`.
 

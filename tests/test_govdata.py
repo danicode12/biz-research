@@ -71,6 +71,20 @@ class ParseTest(unittest.TestCase):
             self.assertEqual(len(missing), 3)
             self.assertTrue(all("disclosure_code N" in r["note"] and r["searches"] for r in missing))
 
+    def test_a_pull_without_item_takes_its_jobs_item(self):
+        # part-1 review: ledger_add now needs item on a not_found row, so a pull without --item stopped half-way
+        body = ('"area_fips","own_code","industry_code","agglvl_code","size_code","year","qtr","disclosure_code",'
+                '"qtrly_estabs","month1_emplvl","month2_emplvl","month3_emplvl","total_qtrly_wages","avg_wkly_wage"\n'
+                '"72000","5","561710","58","0","2025","1","N",5,0,0,0,0,0\n')
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "run"
+            (run / "jobs").mkdir(parents=True)
+            (run / "jobs" / "d05.json").write_text(json.dumps({"id": "d05", "type": "datapull", "items": ["K04"]}))
+            with mock.patch.object(govdata, "_get", return_value=body):
+                govdata.pull(run, "d05", "qcew", year=2025, qtr=1, industry="561710")
+            rows = [json.loads(l) for l in (run / "evidence" / "d05.jsonl").read_text().splitlines()]
+            self.assertEqual({r["item"] for r in rows}, {"K04"})
+
     def test_public_urls_have_no_keys(self):
         self.assertNotIn("key=", govdata.cbp_url(2022, "561710", "72", with_key=False))
         self.assertNotIn("api_key", govdata.fred_url("PRUR", with_key=False))
@@ -87,6 +101,24 @@ class ParseTest(unittest.TestCase):
             claims = (run / "ledger.csv").read_text()
             self.assertIn("Average weekly wage", claims)
             self.assertIn("Total quarterly wages", claims)
+
+    def test_pull_qcew_annual_average(self):
+        # Task 23: qtr "a" files name their columns annual_avg_* (the recipe raised KeyError 'qtrly_estabs')
+        body = ('"area_fips","own_code","industry_code","agglvl_code","size_code","year","qtr","disclosure_code",'
+                '"annual_avg_estabs","annual_avg_emplvl","total_annual_wages","taxable_annual_wages",'
+                '"annual_contributions","annual_avg_wkly_wage","avg_annual_pay"\n'
+                '"72000","5","561710","58","0","2024","A","",94,402,9405428,3090676,121010,450,23377\n')
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "run"
+            with mock.patch.object(govdata, "_get", return_value=body):
+                govdata.pull(run, "d02", "qcew", year=2024, qtr="a", industry="561710", item="K04")
+            rows = [json.loads(l) for l in (run / "evidence" / "d02.jsonl").read_text().splitlines()]
+            self.assertEqual([r["value"] for r in rows], ["94", "402", "450", "9405428"])
+            self.assertTrue(all(r["as_of"] == "2024 annual average" for r in rows))
+            self.assertIn("Annual average employment", rows[1]["claim"])
+            self.assertIn("Total annual wages", rows[3]["claim"])
+            (run / "verification").mkdir()
+            self.assertEqual((merge.merge(run)["quote_ok"]), 4)
 
     def test_pull_cbp_keeps_key_out_of_ledger(self):
         with tempfile.TemporaryDirectory() as d:

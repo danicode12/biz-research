@@ -1,9 +1,14 @@
 """Shared helpers for biz-research scripts. Python 3.10+ stdlib only."""
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
+import time
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +22,7 @@ def load_keys(path=KEYS_FILE):
     keys = {}
     p = Path(path)
     if p.exists():
-        for line in p.read_text().splitlines():
+        for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -82,3 +87,129 @@ def norm(s):
     s = unicodedata.normalize("NFKD", s or "").translate(_PUNCT)
     s = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", s).strip().casefold()
+
+
+def parse_iso(s):
+    """An aware UTC datetime from an ISO 8601 string ("Z" allowed), or None."""
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def process_start(pid):
+    """The process's start time as ps prints it, or None when it is not running."""
+    # fixed locale and TZ: sessions with different settings must read the same owner start time
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                       env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+    return r.stdout.strip() or None
+
+
+def claude_process():
+    """(pid, start) of the Claude Code process this script runs under (walking up from the shell), or None."""
+    pid = os.getppid()
+    for _ in range(12):
+        if pid <= 1:
+            return None
+        r = subprocess.run(["ps", "-o", "ppid=,args=", "-p", str(pid)], capture_output=True, text=True)
+        parts = r.stdout.split(None, 1)
+        if len(parts) < 2:
+            return None
+        if any(os.path.basename(a) == "claude" for a in parts[1].split()[:2]):  # native binary, or `node …/bin/claude`
+            return pid, process_start(pid)
+        pid = int(parts[0])
+    return None
+
+
+def log_event(run, event, detail, next_step=None):
+    """Append one decision to RUN/log.jsonl. `next_step` is where a resumed conductor continues."""
+    entry = {"ts": now_iso(), "event": event, "detail": detail}
+    if next_step:
+        entry["next"] = next_step
+    append_jsonl(run_dir(run) / "log.jsonl", entry)
+
+
+def research_root(run):
+    """The project's research/ folder that holds this run (the nearest ancestor named research), where the mod
+    reads and writes its files; the run's parent when there is none."""
+    r = run_dir(run).resolve()
+    return next((p for p in r.parents if p.name == "research"), r.parent)
+
+
+@contextlib.contextmanager
+def run_mutex(run):
+    """Hold RUN/.mutex while a step reads, checks and writes run state: every session open in the project gets the
+    mod's resume prompt at the same moment."""
+    with (run_dir(run) / ".mutex").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def active_path(run):
+    """research/.active.json: the run the mod resumes after a pause or a usage limit."""
+    return research_root(run) / ".active.json"
+
+
+def write_atomic(path, text):
+    """Write through a temporary file and a rename, so a reader (another session, the mod) never sees half a file."""
+    p = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, p)
+
+
+def set_active(run, paused=False, **extra):
+    rec = {"run": str(run_dir(run).resolve()), "paused": paused, "ts": now_iso(), **extra}
+    write_atomic(active_path(run), json.dumps(rec, indent=2))
+    return rec
+
+
+def owner_paused(run):
+    """research/.active.json says the owner paused this run (usage.py pause --owner): no wave launches, and nothing
+    resumes it but the owner's own "continue" (usage.py resume)."""
+    try:
+        a = json.loads(active_path(run).read_text())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(a, dict) and a.get("paused") is True and a.get("owner") is True
+            and a.get("run") == str(run_dir(run).resolve()))
+
+
+MARKER = ".biz-research"  # research/<this>: the biz-research mod acts only in a project that has it
+CAPTURE_MAX_AGE_S = 3600  # a Firecrawl capture older than this is never saved as a new fetch
+
+
+def clean_captures(run):
+    """Delete the mod's Firecrawl captures (research/.fc-*.json) older than CAPTURE_MAX_AGE_S: a save follows its
+    scrape within minutes. jobs.py unlock (Deep, Campaign) and run_init.py new (every run, Quick included) call it."""
+    for f in research_root(run).glob(".fc-*.json"):
+        try:
+            if time.time() - f.stat().st_mtime > CAPTURE_MAX_AGE_S:
+                f.unlink(missing_ok=True)
+        except OSError:  # another session cleaned it first
+            pass
+
+ADJUDICATORS = {"quick": [None], "deep": [None], "campaign": ["opus", "sonnet", "opus"]}  # None: the session model
+DELIVERABLE_ITEMS = ("K01", "K02")  # judged by the grader, never met by evidence
+
+
+def is_deliverable(c):
+    """A checklist or coverage entry the grader judges, never met by evidence: K01, K02, or one PLAN.md tags [D]."""
+    return c.get("kind") == "deliverable" or (c.get("item") or c.get("id")) in DELIVERABLE_ITEMS
+
+PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0}
+DEFAULT_WAVE_CAP = {"deep": 8, "campaign": 30}  # gap-finder rounds when PLAN.md sets none, so every engine run ends
+
+
+def plan_params(run):
+    """RUN/plan.json (run_init.py checklist parses it from PLAN.md) over the defaults. Deep and Campaign always get a
+    wave cap (DEFAULT_WAVE_CAP when none is set); Quick never uses the engine."""
+    try:
+        p = json.loads((run_dir(run) / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        p = {}
+    p = p if isinstance(p, dict) else {}
+    out = {k: p[k] if p.get(k) is not None else v for k, v in PLAN_DEFAULTS.items()}
+    return {**out, "wave_cap": out["wave_cap"] or DEFAULT_WAVE_CAP.get(out["tier"])}

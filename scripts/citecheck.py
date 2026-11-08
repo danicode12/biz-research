@@ -4,9 +4,11 @@ import csv
 import json
 import sys
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 from common import read_jsonl, run_dir
 from fetch import http_get
+from merge import _verdict_lines
 
 
 UNKNOWN_STATUS = {0, 401, 403, 429, 999}  # the site refused us; that is not evidence the page is gone
@@ -38,10 +40,47 @@ def unfetched(run, urls):
     return [u for u in urls if u not in fetched]
 
 
+def confirmed_urls(run):
+    """URLs a verifier re-opened and found the claim on (refetch lens: supported): no live check can add to that. A row
+    whose copy is an archive (route wayback) proves nothing about the URL itself."""
+    with (run / "ledger.csv").open(encoding="utf-8") as f:
+        url = {r["id"]: r["url"] for r in csv.DictReader(f) if r.get("route") != "wayback"}
+    return {url[v["id"]] for v in _verdict_lines(run) if v.get("lens") == "refetch" and v.get("verdict") == "supported"
+            and url.get(v["id"])}
+
+
+def known(run, urls):
+    """Results that need no network call: URLs an earlier check found live (verification/citecheck.json; a refusal,
+    a timeout or a dead page is checked again next time) and URLs a verifier confirmed."""
+    try:
+        old = {r["url"]: r for r in json.loads((run / "verification" / "citecheck.json").read_text())["results"]
+               if isinstance(r, dict) and isinstance(r.get("url"), str) and r.get("live") is True}
+    except (OSError, ValueError, KeyError, TypeError):
+        old = {}
+    done = {u: {"url": u, "status": None, "live": True, "wayback": None, "via": "verifier refetch"}
+            for u in confirmed_urls(run) & set(urls)}
+    done.update({u: old[u] for u in urls if u in old and u not in done})
+    return done
+
+
+def live_results(run, urls):
+    """One live result per cited URL. Kept from earlier checks and from verifiers' refetches; only the rest go to
+    the network, 8 at a time. Run it before each write job, never after every wave."""
+    done = known(run, urls)
+    todo = [u for u in urls if u not in done]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        done.update(zip(todo, pool.map(check_url, todo)))
+    return [done[u] for u in urls]
+
+
 def citecheck(run, offline=False):
     run = run_dir(run)
     urls = cited_urls(run)
-    results = [] if offline else [check_url(u) for u in urls]
+    if offline:  # each wave: only the unfetched check; earlier live results are kept for the live check
+        done = known(run, urls)
+        results = [done[u] for u in urls if u in done]
+    else:
+        results = live_results(run, urls)
     out = {"urls": len(urls), "unfetched": unfetched(run, urls), "results": results,
            "unknown": [r["url"] for r in results if not r["live"] and r["status"] in UNKNOWN_STATUS],
            "dead_without_archive": [r["url"] for r in results
