@@ -4,7 +4,7 @@
 | Tier | When | Mechanism and agents | Verification |
 |---|---|---|---|
 | Quick | minutes to ~1 h; one question or a few related ones | the conductor launches 3–10 researchers with the Agent tool, plus 1–3 verifiers, a writer and a grader (SKILL.md §3) | scripted checks on every citation, and an independent verifier for every load-bearing claim |
-| Deep | hours; a multi-part question | engine waves (`references/engine.md`): about 20–150 agents over 2–4+ waves, a pilot before every fan-out of 5+ jobs, a gap-finder between waves | all of Quick, plus an origin lens, adjudication of refuted claims, estimate ensembles, the source mix and a clean-context red team |
+| Deep | hours; a multi-part question | engine waves (`references/engine.md`): about 100–250 agents over many waves (the 2026-11-08 Deep run used 198), a pilot before every fan-out of 5+ jobs, a gap-finder between waves | all of Quick, plus an origin lens, adjudication of refuted claims, estimate ensembles, the source mix and a clean-context red team |
 | Campaign | days; hundreds to thousands of agents | the same engine, wave after wave from the job files, pausing and resuming around usage limits | all of Deep, plus a stratified sample audit with a stated error bound and three adjudicators on contested claims |
 
 Agent counts are starting estimates, not limits. Usage never limits scope: a long run pauses before a usage limit and resumes by itself when the window resets.
