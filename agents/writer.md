@@ -48,4 +48,4 @@ An analysis campaign. Read the chosen strategy and dissent in `RUN/analysis/tour
 - `RUN/deliverables/annex.md`: evidence by pillar, the conflict register (from `RUN/analysis/reduce/*.json`), the tournament scores, Method and Residue;
 - `RUN/deliverables/brief.md`: two pages.
 
-Every number cites an ID, as everywhere. List all three in result.json `outputs`.
+Run step 5's `resolve.py` on `decision.md` and `annex.md` in place of `memo.md`, and on `brief.md` with `--brief`; step 4's save and `SAVE_REFUSED` rules apply to all three files. Every number cites an ID, as everywhere. List all three in result.json `outputs`.

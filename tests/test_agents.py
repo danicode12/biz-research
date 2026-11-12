@@ -64,7 +64,7 @@ class AgentsTest(unittest.TestCase):
     def test_every_command_a_card_runs_is_covered_by_the_allow_rules(self):  # final review (C I3)
         for card in AGENTS.glob("*.md"):
             for cmd in re.findall(r"`((?:python3|\S*\.venv/bin/python)\s[^`]*)`", card.read_text()):
-                self.assertRegex(cmd, r"^(python3 S/scripts/|S/\.venv/bin/python (S/scripts/|-c \"import sys; sys.path.insert\(0, 'S/scripts'\)))", f"{card.name}: {cmd[:60]}")
+                self.assertRegex(cmd, r"^(python3 S/scripts/|S/\.venv/bin/python S/scripts/)", f"{card.name}: {cmd[:60]}")
 
     def test_web_cards_never_fetch_around_fetch_py(self):  # B F4: 19 spoofed curl calls were denied
         for name in ("researcher", "verifier", "estimator", "red-teamer"):
@@ -84,6 +84,19 @@ class AgentsTest(unittest.TestCase):
             for web in ("WebSearch", "WebFetch", "firecrawl"):
                 self.assertNotIn(web, tools, f"{name}.md must not have web tools (internal data)")
             self.assertIn("result.json", text)
+
+    def test_card_contract_fixes_from_the_task_9_review(self):
+        read = lambda n: (AGENTS / f"{n}.md").read_text()
+        self.assertIn("pillar lowercased", read("leaf-analyst"))  # cards.card_problem refuses "P1_margin"
+        for name in ("synthesizer", "integrator"):
+            self.assertIn("fix_list", read(name), name)  # the model gate reruns them with a fix_list
+        synth = read("synthesizer")
+        self.assertNotIn("<p>", synth)
+        self.assertNotIn(".venv/bin/python -c", synth)
+        decision = read("writer").split("## Decision shape", 1)[1]
+        self.assertIn("resolve.py", decision)
+        self.assertIn("decision.md", decision)
+        self.assertIn("--brief", decision)
 
 if __name__ == "__main__":
     unittest.main()

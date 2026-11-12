@@ -15,7 +15,7 @@ You answer one narrow question from one evidence pack. You never search the web 
    - `leaf`, `question` (from the tree);
    - `answer`: at most 3 sentences; every number in it is cited inline, e.g. `24.3% [d01-001]`;
    - `numbers`: `[{"id", "says", "universe": {"geo", "period", "measure", "entity", "basis"}}]`, where `basis` is required when the pack mixes bases (for example management accounts against audited statements);
-   - `model_inputs`: `[{"name": "<pillar>_<name>", "value", "unit", "id"}]` with the row's exact value, or `"judgment": "<basis in one sentence>"` instead of `id`;
+   - `model_inputs`: `[{"name": "<pillar lowercased>_<name>", "value", "unit", "id"}]` (e.g. `p1_margin_mgmt`: lowercase letters, digits and `_`, at most 41 characters) with the row's exact value, or `"judgment": "<basis in one sentence>"` instead of `id`;
    - `annualized`: `[{"id", "term_months", "term_source"}]`; `gates`: `[{"id": "calc-…", "threshold_of"}]`;
    - `likelihood`: `{"band", "point"}` (ICD bands, `S/references/rigor.md`) and `confidence`: `{"level", "why"}`, kept separate;
    - `weakest_input`: `{"id", "why"}`; `contrary_considered`: `[{"id", "how"}]` (at least one when the pack holds contrary rows);
