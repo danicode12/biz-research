@@ -450,15 +450,15 @@ def admit(run, fid, accept):
 def built_on(run, led):
     """Evidence rows numbers stand on, wherever their item: every input of an INFERENCE row (calc or estimate; an
     INFERENCE input is itself walked, as it is a ledger row too) and every analysis/model.json input. Plus every row
-    of a red-team check, analyst-gap or fix job (key "redteam:...", "analyst:..." or "fix:..."), which the analysis or
-    the memo asked for."""
+    of a red-team check, analyst-gap, fix or campaign gap job (key "redteam:...", "analyst:...", "fix:..." or "gap:..."),
+    which the analysis or the memo asked for."""
     ids = [i for r in led.values() if r.get("type") == "INFERENCE" for i in (r.get("inputs") or "").split(",") if i]
     try:
         model = json.loads((run / "analysis" / "model.json").read_text(encoding="utf-8"))
         ids += [x["id"] for x in model.get("inputs") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)]
     except (OSError, ValueError, AttributeError):
         pass
-    checks = {j for j in all_ids(run) if str(_spec(run, j).get("key") or "").startswith(("redteam:", "analyst:", "fix:"))}
+    checks = {j for j in all_ids(run) if str(_spec(run, j).get("key") or "").startswith(("redteam:", "analyst:", "fix:", "gap:"))}
     ids += [rid for rid, r in led.items() if r.get("job") in checks]
     return [i for i in dict.fromkeys(ids) if (led.get(i) or {}).get("type") != "INFERENCE"
             and (led.get(i) or {}).get("state", "found") == "found"]  # a lookup that found nothing has no claim

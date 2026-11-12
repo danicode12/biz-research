@@ -342,6 +342,15 @@ class MergeTest(unittest.TestCase):
                 merge.main([str(run), "--usable-facts"])
             self.assertEqual(out.getvalue().splitlines(), ["c01-001\tK01\tc\t92\t"])
 
+    # Task 10 review (C1): the estimator has web tools, so its outside view lists external rows only
+    def test_usable_facts_leaves_out_internal_rows(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import analysis_fixture as fx
+        with tempfile.TemporaryDirectory() as d:
+            ids = [line.split("\t")[0] for line in merge.usable_facts(fx.make_run(d))]
+            self.assertIn("c01-001", ids)
+            self.assertNotIn("d01-001", ids)
+
     # re-review (B): Spanish and PR sources write decimal commas and space-grouped thousands
     def test_values_match_decimal_commas_and_spaced_thousands(self):
         for value, quote in ((12.5, "creció 12,5% en 2024"), (33.6, "$33,6 millones"), (33600000, "$33,6 millones"),

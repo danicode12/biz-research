@@ -7,7 +7,7 @@ import re
 import sys
 from collections import Counter
 
-from common import ADJUDICATORS, norm, plan_params, read_jsonl, run_dir
+from common import ADJUDICATORS, is_internal, norm, plan_params, read_jsonl, run_dir
 from resolve import load_ledger, named_scales, names_percent, numbers_in, stated_numbers, to_float, unusable
 
 COLUMNS = ["id", "job", "item", "claim", "value", "unit", "as_of", "geo", "type", "state", "quote", "url",
@@ -292,10 +292,12 @@ def merge(run):
 
 
 def usable_facts(run):
-    """ledger.csv's usable FACT rows as `id item claim value unit` lines: what an estimator may build on (read-only)."""
+    """ledger.csv's usable external FACT rows as `id item claim value unit` lines: what an estimator may build on
+    (read-only). Internal rows stay out: the estimator has web tools."""
     led = load_ledger(run_dir(run))
     return ["\t".join(r.get(k) or "" for k in ("id", "item", "claim", "value", "unit")) for rid, r in led.items()
-            if r.get("type") == "FACT" and r.get("quote_ok") == "True" and not unusable(led, rid)]
+            if r.get("type") == "FACT" and r.get("quote_ok") == "True" and not unusable(led, rid)
+            and not is_internal(r.get("url"))]
 
 
 def main(argv=None):

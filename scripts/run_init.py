@@ -90,6 +90,7 @@ def parse_plan(plan_text):
     """The engine parameters from PLAN.md: tier, wave cap (the tier's default cap when none is set), usage per job
     (% of the 5-hour window), carry (the source run folder of an analysis campaign, else None) and gap cap (the most
     collect jobs a campaign may add, default 40)."""
+    plan_text = re.sub(r"<!--.*?-->", "", plan_text, flags=re.S)  # a comment's example never sets a parameter
     t, c, u = TIER.search(plan_text), WAVE_CAP.search(plan_text), USAGE.search(plan_text)
     k, g = CARRY.search(plan_text), GAP_CAP.search(plan_text)
     tier = t.group(1).lower() if t else "quick"
