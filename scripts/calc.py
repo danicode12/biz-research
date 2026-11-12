@@ -95,7 +95,7 @@ def calc(run, inputs, expr, claim, unit=None, mixed_units=None):
     run = run_dir(run)
     _usable(run, inputs)
     names = {chr(ord("a") + i): row_value(run, rid) for i, rid in enumerate(inputs)}
-    clash = unit_clash(expr, {chr(ord("a") + i): _unit(run, rid) for i, rid in enumerate(inputs)})
+    clash = unit_clash(expr, {chr(ord("a") + i): unit_key(_unit(run, rid)) for i, rid in enumerate(inputs)})
     if clash and not mixed_units:
         raise ValueError(f"units differ: {clash}. Convert one side first (its own calc row, e.g. times a rate), or, "
                          "if they truly add, run again with --mixed-units '<why>'")
@@ -114,6 +114,13 @@ def _row(run, rid):
 
 def _unit(run, rid):
     return str(_row(run, rid).get("unit") or "").strip().lower()
+
+
+def unit_key(u):
+    """A unit for comparison: lowercase, one space between words, a trailing plural s dropped ("USD  millions" and
+    "usd million" are one unit; "usd thousand" is another). Only for comparing: rows keep the unit as written."""
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+                    for w in str(u or "").lower().split())
 
 
 def base_rows(run, rid, seen=()):
@@ -149,15 +156,15 @@ def aggregate(run, inputs, how, claim, unit=None):
     run = run_dir(run)
     if len(inputs) < 2 or len(set(inputs)) < len(inputs):
         raise ValueError("an aggregate needs at least 2 inputs, each named once")
-    units = {_unit(run, rid) for rid in inputs}
-    if len(units) > 1:
-        raise ValueError(f"the inputs are in different units {sorted(units)}: convert them with --expr first")
+    written = [_unit(run, rid) for rid in inputs]
+    if len({unit_key(u) for u in written}) > 1:
+        raise ValueError(f"the inputs are in different units {sorted(set(written))}: convert them with --expr first")
     _usable(run, inputs)
     vals = [row_value(run, rid) for rid in inputs]
     value = AGG[how](vals)
     method = (f"{how} of {len(vals)}: " + ", ".join(f"{i}={v}" for i, v in zip(inputs, vals))
               + f"; shared sources: {shared_base(run, inputs)}")
-    return _record(run, inputs, value, method, claim, unit or next(iter(units)) or None), value
+    return _record(run, inputs, value, method, claim, unit or written[0] or None), value
 
 
 def main(argv=None):

@@ -211,6 +211,7 @@ def throttled_again(run, jid, thr):
     evidence (once), and the log says so. A URL lookup's row carries the url (the blocked-row contract); a query's
     row carries it as searches."""
     have = {r.get("claim") for r in read_jsonl(run / "evidence" / f"{jid}.jsonl") if isinstance(r, dict)}
+    served = ledger_add.job_items(run, jid)  # a blocked row of a job that serves items needs one of them
     new = []
     for t in thr:
         claim = f"throttled again after one retry: {t['what']}"
@@ -219,6 +220,7 @@ def throttled_again(run, jid, thr):
         what = str(t["what"])
         ledger_add.add(run, jid, {"claim": claim, "type": "UNKNOWN", "state": "blocked", "searches": [what],
                                   "routes": [f"{t.get('tool') or 'tool'} throttled twice: not retried again"],
+                                  **({"item": served[0]} if served else {}),
                                   **({"url": what} if what.startswith(("http://", "https://")) else {})})
         have.add(claim)
         new.append(what)

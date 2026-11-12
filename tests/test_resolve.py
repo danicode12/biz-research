@@ -94,6 +94,14 @@ class ResolveTest(unittest.TestCase):
         r = check("There were 95 establishments [d01-001].")
         self.assertEqual([m["number"] for m in r["mismatched"]], ["95"])
 
+    def test_four_digit_calc_ids_resolve(self):
+        # Campaign run 2026-11-10: the model passed 1,000 calc rows, and every calc-1000+ ID was reported dangling
+        row = {"id": "calc-1234", "value": "8.17", "quote": "", "quote_ok": "True", "verification": "unverified",
+               "inputs": "d01-001", "state": "found", "unit": "USD million"}
+        r = check("2028 operating profit is $8.17M [calc-1234].", [row])
+        self.assertEqual(r["dangling"], [])
+        self.assertTrue(r["clean"], r)
+
     def test_malformed_ids_are_dangling(self):
         self.assertEqual(check("Firms grew [d01-0011].")["dangling"], ["d01-0011"])
         self.assertEqual(check("95 [d01-001; D02-001]")["dangling"], ["d02-001"])

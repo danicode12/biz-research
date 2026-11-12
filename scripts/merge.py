@@ -1,6 +1,7 @@
 """Merge evidence shards into ledger.csv, check quotes against snapshots, join verdicts, compute coverage."""
 import argparse
 import csv
+import hashlib
 import json
 import re
 import sys
@@ -135,7 +136,22 @@ def source_mix(rows, cov):
             "single_origin_items": [c["item"] for c in cov if c["met"] and len(c["origins"]) < 2]}
 
 
-def quote_ok(run, row, ids):
+QUOTE_CACHE = "verification/.quote-cache.json"
+QUOTE_CACHE_VERSION = 1  # bump when norm() or value_in_quote() changes, so every quote is checked again
+
+
+def _snapshot_text(snap, texts):
+    """The normalized text of a snapshot. With texts (merge's memo), each snapshot is read once while rows visit it
+    in snapshot order; only the latest is kept, since one snapshot can be hundreds of MB."""
+    if texts is None:
+        return norm(snap.read_text(encoding="utf-8"))
+    if snap not in texts:
+        texts.clear()
+        texts[snap] = norm(snap.read_text(encoding="utf-8"))
+    return texts[snap]
+
+
+def quote_ok(run, row, ids, texts=None):
     if row.get("type") == "INFERENCE":  # only code (job calc) and estimators write them; a collect shard's is no number
         job = str(row.get("job") or "")
         return ((job == "calc" or job.startswith("e")) and row.get("id") not in row.get("inputs", [])
@@ -146,7 +162,42 @@ def quote_ok(run, row, ids):
     snap = (run / (row.get("snapshot") or "")).resolve()
     if not snap.is_relative_to((run / "sources").resolve()):
         return False
-    return bool(q) and snap.is_file() and q in norm(snap.read_text(encoding="utf-8")) and value_in_quote(row)
+    return bool(q) and snap.is_file() and q in _snapshot_text(snap, texts) and value_in_quote(row)
+
+
+def _quote_key(run, row):
+    """What a found row's quote check depends on: its quote, value, unit and snapshot (path, size, mtime). None for
+    rows whose check reads no snapshot (INFERENCE, not found) or whose snapshot is missing."""
+    if row.get("type") == "INFERENCE" or row.get("state") != "found" or not row.get("snapshot"):
+        return None
+    try:
+        st = (run / row["snapshot"]).stat()
+    except OSError:
+        return None
+    parts = [QUOTE_CACHE_VERSION, row.get("quote"), row.get("value"), row.get("unit"), row["snapshot"],
+             st.st_size, st.st_mtime_ns]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def quote_checks(run, rows, ids):
+    """quote_ok for every row, as {row id: result}. A row whose quote, value, unit and snapshot are unchanged since
+    the last merge reuses its cached result; the rest are checked in snapshot order, reading each snapshot once."""
+    path = run / QUOTE_CACHE
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    old = old if isinstance(old, dict) else {}
+    new, out, texts = {}, {}, {}
+    for r in sorted(rows, key=lambda r: str(r.get("snapshot") or "")):
+        key = _quote_key(run, r)
+        out[r["id"]] = old[key] if key in old else quote_ok(run, r, ids, texts)
+        if key:
+            new[key] = out[r["id"]]
+    texts.clear()
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(new))  # only current rows' keys, so the cache never outgrows the ledger
+    return out
 
 
 def quote_numbers(q):
@@ -196,8 +247,9 @@ def merge(run):
     ids = {r["id"] for r in rows}
     vmap, fixes = verdicts(run), origin_fixes(run)
     rejects = []
+    checked = quote_checks(run, rows, ids)
     for r in rows:
-        r["quote_ok"] = quote_ok(run, r, ids)
+        r["quote_ok"] = checked[r["id"]]
         r["verification"] = vmap.get(r["id"], "unverified")
         if r["quote_ok"] is False:
             reason = ("inputs do not resolve or include the row itself, or not written by calc or an estimator"

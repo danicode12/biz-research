@@ -9,7 +9,7 @@ from pathlib import Path
 from common import is_deliverable, run_dir
 
 LOOKS_LIKE_ID = re.compile(r"^[a-z]+\d*-\d+$")
-ID = re.compile(r"^(?:[a-z]\d{2,}|calc)-\d{3}$")
+ID = re.compile(r"^(?:[a-z]\d{2,}|calc)-\d{3,}$")  # 3+ digits: a Campaign model passes calc-1000
 # the [J] may follow the unit words ("2–3% a year [J]"): at most 2 digit-free words between
 # the number starts after whitespace and is never a [citation]
 JUDGMENT = re.compile(r"(?<!\S)([^\s\[]*\d\S*)(?:\s+[^\s\[\d]+){0,2}\s*\[J\]", re.I)

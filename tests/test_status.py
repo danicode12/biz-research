@@ -315,6 +315,22 @@ class WaveRecordTest(unittest.TestCase):
         self.assertEqual(ledger_add.problems({**gaps[1], "type": "CLAIM"}, self.run), [])  # blocked rules on their own
         self.assertTrue(any("not retried again" in e["detail"] for e in read_jsonl(self.run / "log.jsonl")))
 
+    def test_a_retry_throttled_again_on_a_job_that_serves_items_gets_gap_rows_with_its_item(self):
+        # Runs 2026-11-09 and 2026-11-10: mark-done crashed with "a blocked row needs item: one of K03"
+        now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+        c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K03", "K04"]})
+        thr = [{"what": "https://example.gov/contract.pdf", "tool": "fetch", "retry_after": None}]
+        fit(self.run, [c])
+        status.mark_launch(self.run)
+        agent_done(self.run, c, throttled=thr)
+        r = status.mark_done(self.run, now=now)["retries"][0]
+        fit(self.run, [r])
+        status.mark_launch(self.run)
+        agent_done(self.run, r, throttled=thr)  # throttled again
+        status.mark_done(self.run, now=now)
+        gaps = [g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"]
+        self.assertEqual([g.get("item") for g in gaps], ["K03"])
+
     def test_agent_written_retry_after_is_bounded(self):
         now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
         ids = [jobs.new_job(self.run, "collect", {"question": "q"}) for _ in range(2)]

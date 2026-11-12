@@ -93,6 +93,20 @@ class CalcTest(unittest.TestCase):
                 calc.aggregate(run, ["e01-001", "e03-001"], "median", "x")
             self.assertEqual(calc.aggregate(run, ["e01-001", "e02-001"], "mean", "x")[1], 11.0)
 
+    def test_aggregate_treats_plural_and_spacing_variants_of_a_unit_as_one_unit(self):
+        # Run 2026-11-10: an ensemble's framings wrote "usd million" and "USD millions" and --agg refused it
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            for i, (v, u) in enumerate(((10, "usd million"), (12, "USD  millions"), (14, "USD Million")), 1):
+                (run / "evidence" / f"e0{i}.jsonl").write_text(json.dumps({"id": f"e0{i}-001", "value": v, "unit": u}) + "\n")
+            self.assertEqual(calc.aggregate(run, ["e01-001", "e02-001", "e03-001"], "median", "x")[1], 12.0)
+            (run / "evidence" / "e04.jsonl").write_text(json.dumps({"id": "e04-001", "value": 1, "unit": "usd thousand"}) + "\n")
+            with self.assertRaisesRegex(ValueError, "different units"):  # a different scale is still a different unit
+                calc.aggregate(run, ["e01-001", "e04-001"], "median", "x")
+            self.assertEqual(calc.calc(run, ["e01-001", "e02-001"], "a+b", "sum")[1], 22.0)  # same unit in a sum
+            with self.assertRaisesRegex(ValueError, "units differ"):
+                calc.calc(run, ["e01-001", "e04-001"], "a+b", "sum")
+
 
     # B (known issue 5): calc-019 added a percentage to a dollar amount; --expr never checked units
     def test_a_sum_of_inputs_in_different_units_is_refused(self):
