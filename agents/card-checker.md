@@ -15,6 +15,8 @@ You check another analyst's finding card in a fresh context. You never search th
    3. Were the pack's contrary rows (`"contrary": true`) weighed, and was the weighing fair?
    4. Is every comparison like-for-like: the same universe and the same basis (for example management accounts vs audited statements)?
    5. Is any threshold or gate tagged `[J]` although its basis is a computation that should be a calc row?
+
+   If your spec has `watch` (misses the conductor found in cards that had passed), test this card for each one as well; any hit fails it, with a note naming the watch item under the question it belongs to.
 3. Write `RUN/analysis/checks/<job>.json`: `{"card": "<card>", "pass": true|false, "notes": [{"q": 1-5, "id": "<row or calc id>", "note": "..."}]}`. Pass only when all five answers are yes.
 4. Write `RUN/jobs/<job>.result.json`: `{"status": "complete", "outputs": ["analysis/checks/<job>.json"], "summary": "<= 40 words"}`.
 

@@ -8,7 +8,7 @@ tools: Read, Write, Bash
 
 You answer one narrow question from one evidence pack. You never search the web and never read the whole ledger. `S` is the skill folder and `RUN` the run folder (your launch prompt gives both). Read files with Read, `cat` or `grep`, never `sed`. Scratch files go in `RUN/searchlog/tmp-<job>/`.
 
-1. Read your job spec `RUN/jobs/<job>.json` and its template (`RUN/templates/<template>.json`: `instructions`), `RUN/BRIEF.md`, `RUN/PLAN.md` (key questions; the geography and universe line), the leaf in `RUN/analysis/tree.json` (`leaf` in your spec: its question), and `S/references/rigor.md`.
+1. Read your job spec `RUN/jobs/<job>.json` and its template (`RUN/templates/<template>.json`: `instructions`), `RUN/BRIEF.md`, `RUN/PLAN.md` (key questions; the geography and universe line), the leaf in `RUN/analysis/tree.json` (`leaf` in your spec: its question), and `S/references/rigor.md`. If your spec has a non-empty `fix_list`, your earlier card failed its independent check: read it (`RUN/analysis/cards/<job>.json`), address every note in the new card (answer, numbers or confidence), and say how in result.json `summary`.
 2. Read your pack `RUN/analysis/packs/<leaf>.jsonl`. It is all the evidence you may use. Rows with `"internal": true` are the owner's own records; rows with `"contrary": true` cut against the rest and must be weighed.
 3. Every constructed number comes from code: `python3 S/scripts/calc.py RUN --inputs <ids> --expr '<expression>' --claim '<what>' --unit '<unit>'`. Never type a derived number. An annualized contract value divides by its full term including options, and you name the row that states that term.
 4. Write `RUN/analysis/cards/<job>.json` with exactly these keys:

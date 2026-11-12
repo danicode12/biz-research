@@ -227,5 +227,17 @@ class DocsTest(unittest.TestCase):
         self.assertIn('"pause biz-research"', (ROOT / "SKILL.md").read_text())
         self.assertIn('"pause biz-research"', (ROOT / "templates" / "PLAN.md").read_text())
 
+    def test_analysis_campaign_fixes_from_the_task_10_review(self):  # C1, I2, I8
+        ref = (ROOT / "references" / "analysis-campaign.md").read_text()
+        self.assertIn("Confidential client: never put the client's name together with a number, an internal account or "
+                      "division name, or any figure from this run's internal records into a search or a URL.", ref)
+        for bad in ("confidentiality hint from the plan", "the plan's confidentiality hint", '"fix":'):
+            self.assertNotIn(bad, ref)
+        for must in ("analysis-campaign <section>.<step>", '"fix_list": [<the check', '"watch": [', "redteam-<n>.md",
+                     "--seed <n+1>", "intake:<slug>:<n>", "annex.md"):
+            self.assertIn(must, ref)
+        self.assertIn("`analysis-campaign <section>.<step>: ...`", (ROOT / "references" / "engine.md").read_text())
+        self.assertIn("§1 steps 1, 2 and 7", (ROOT / "SKILL.md").read_text())
+
 if __name__ == "__main__":
     unittest.main()

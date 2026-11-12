@@ -98,5 +98,17 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("decision.md", decision)
         self.assertIn("--brief", decision)
 
+    def test_card_fixes_from_the_task_10_review(self):  # I4, I5: confidential red team; fix_list and watch are read
+        read = lambda n: (AGENTS / f"{n}.md").read_text()
+        red = read("red-teamer")
+        for must in ("`strategy`", "`brief`", "`RUN/ledger.csv`", "brief not public", "\"routes\""):
+            self.assertIn(must, red)
+        self.assertIn("Never open", red.split("`strategy`", 1)[1].split("ledger.csv", 1)[0])
+        self.assertIn("fix_list", read("leaf-analyst"))
+        self.assertIn("`watch`", read("card-checker"))
+        self.assertIn("pass: false", read("reducer"))
+        for name in ("researcher", "estimator", "red-teamer", "verifier"):
+            self.assertIn("hints", read(name), name)
+
 if __name__ == "__main__":
     unittest.main()

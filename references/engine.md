@@ -94,6 +94,7 @@ First: if `RUN/log.jsonl` has no `approval` line, the plan was never approved. G
    - `engine: paused by the owner; then <step>`: that step, once `usage.py resume RUN` has run (step 0).
    - `engine: verification ...` (the stop rule's own line): §3 step 1.
    - A SKILL.md step (`3.8 ...`, `4 deliver`, `5 lessons`): that step, with §4.3's changes. `done`: run `jobs.py unlock RUN` if STATUS still shows a lock, and stop.
+   - `analysis-campaign <section>.<step>: ...`: that step of references/analysis-campaign.md, once log.jsonl has an `approval` line after its `carry` line (the carried log holds the source run's approval); without one, analysis-campaign §0 step 2.
    - Anything else: before `stop.json` exists, §2 step 1; after it, the step after the latest `stage` line in log.jsonl ("collection stopped": §3 step 2; "verified": §4.1; "analyzed": §4.2; "red-teamed": §4.3; "graded" or "shipped with residue": SKILL.md §4).
    Every step is safe to re-enter: never create a job twice, never compute an ensemble twice, and never redo `verification/audit-sample.json` or `verification/audit.json`.
 
