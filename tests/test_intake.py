@@ -1,19 +1,21 @@
 # tests/test_intake.py
+import csv
 import json
 import sys
-import csv
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analysis_fixture as fx
+import audit
 import intake
 import jobs
 import ledger_add
 import merge
-from common import read_jsonl
+from common import is_internal, read_jsonl
 
 
 class IntakeTest(unittest.TestCase):
@@ -126,6 +128,46 @@ class IntakeTest(unittest.TestCase):
             with self.assertRaises(Exception):
                 intake.check(run, "d01")
             self.assertEqual(set((run / "jobs").glob("v*.json")), before)
+
+    def test_audit_never_samples_internal_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            intake.check(run, "d01")
+            with (run / "evidence" / "d01.jsonl").open("a") as f:
+                f.write(json.dumps(dict(fx.INTERNAL_ROW, id="d01-002")) + "\n")
+            merge.merge(run)
+            pop = {r["id"] for r in audit.population(run)}
+            self.assertNotIn("d01-002", pop)
+            self.assertIn("c01-001", pop)  # an external row stays eligible
+            audit.sample(run, seed=1)
+            sent = [c for p in (run / "jobs").glob("v*.json") for s in [json.loads(p.read_text())] if s.get("audit")
+                    for c in s["claims"]]
+            self.assertNotIn("d01-002", sent)
+            self.assertIn("c01-001", sent)
+
+    def test_a_check_that_fails_validation_leaves_the_verify_job_failed_not_pending(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            with mock.patch.object(jobs, "validate", return_value=(False, "x")):
+                with self.assertRaises(RuntimeError):
+                    intake.check(run, "d01")
+            v = [j for j in jobs.all_ids(run) if j.startswith("v")][-1]
+            self.assertTrue(jobs.is_failed(run, v))
+            self.assertNotIn(v, jobs.pending(run))
+
+    def test_summary_reports_the_unsupported_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            ev = run / "evidence" / "d01.jsonl"
+            ev.write_text(json.dumps(dict(json.loads(ev.read_text()), value=99.9)) + "\n")
+            v = intake.check(run, "d01")["verify_job"]
+            summary = json.loads((run / "jobs" / f"{v}.result.json").read_text())["summary"]
+            self.assertEqual(summary, f"local check of d01: 0 supported, 0 unverified, 1 unsupported")
+
+    def test_is_internal(self):
+        for url, want in (("https://internal.client.invalid/x", True), ("https://registry.example/x", False),
+                          ("", False), (None, False), ("https://evil.com/?h=a.invalid", False)):
+            self.assertIs(is_internal(url), want, url)
 
 
 if __name__ == "__main__":

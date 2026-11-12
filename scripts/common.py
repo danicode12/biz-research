@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -87,6 +88,11 @@ def norm(s):
     s = unicodedata.normalize("NFKD", s or "").translate(_PUNCT)
     s = "".join(c for c in s if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", s).strip().casefold()
+
+
+def is_internal(url):
+    """An internal-document row: its URL is on a `.invalid` host (intake.py), so no web tool may be sent it."""
+    return (urllib.parse.urlparse(url or "").hostname or "").endswith(".invalid")
 
 
 def parse_iso(s):

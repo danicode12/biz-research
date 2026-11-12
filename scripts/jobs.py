@@ -10,7 +10,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
+from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
                     run_dir, run_mutex, set_active, sha256_text, write_atomic)
 from merge import SEVERITY
 
@@ -513,7 +513,7 @@ def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
         r = led.get(rid)
         if not r or rid in seen or r.get("type") == "INFERENCE" or r.get("quote_ok") == "False":
             return False
-        if (urllib.parse.urlparse(r.get("url") or "").hostname or "").endswith(".invalid"):
+        if is_internal(r.get("url")):
             return False  # internal rows never reach a web verifier: only intake.py check verifies them
         return r.get("verification") in ("unsupported", "contradicted") if adjudicate else True
 

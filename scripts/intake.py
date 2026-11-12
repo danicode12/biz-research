@@ -86,9 +86,11 @@ def check(run, job, feet=None):
     vp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
     write_atomic(run / "jobs" / f"{v}.result.json", json.dumps(
         {"status": "complete", "outputs": [f"verification/{v}.verdicts.jsonl"],
-         "summary": f"local check of {job}: {supported} supported, {len(unverified)} unverified"}))
+         "summary": f"local check of {job}: {supported} supported, {len(unverified)} unverified, "
+                    f"{len(unsupported)} unsupported"}))
     ok, why = jobs.validate(run, v)
     if not ok:
+        jobs.fail(run, v, f"local check did not validate: {why}")  # never left pending: it would hold writers and graders
         raise RuntimeError(f"verify job {v} did not validate: {why}")
     return {"verify_job": v, "supported": supported, "unverified": unverified, "unsupported": unsupported,
             "feet": foot_report}
