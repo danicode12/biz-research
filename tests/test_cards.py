@@ -52,11 +52,20 @@ class CardsTest(unittest.TestCase):
         rid, _ = calc.calc(self.run, ["c01-001"], "a/12*12", "annualized", "USD million")
         self.assertIn("term_months", self.problem(annualized=[{"id": rid, "term_months": 0, "term_source": "c01-001"}]))
         self.assertEqual(self.problem(annualized=[{"id": rid, "term_months": 59, "term_source": "c01-001"}]), "")
+        for bad in (float("inf"), True, "12", 10 ** 400):
+            self.assertIn("term_months", self.problem(annualized=[{"id": rid, "term_months": bad, "term_source": "c01-001"}]))
+        self.assertIn("term_months", self.problem(annualized=[{"id": "c99-999", "term_months": 59, "term_source": "c01-001"}]))
 
     def test_gates_must_be_calc_rows(self):
         self.assertIn("gate", self.problem(gates=[{"id": "c01-004", "threshold_of": "margin"}]))
         rid, _ = calc.calc(self.run, ["c01-004", "c01-006"], "(a+b)/2", "break-even margin", "%")
         self.assertEqual(self.problem(gates=[{"id": rid, "threshold_of": "margin"}]), "")
+
+    def test_a_gate_on_a_calc_row_with_a_refuted_input_is_refused(self):
+        rid, _ = calc.calc(self.run, ["c01-004", "c01-006"], "(a+b)/2", "break-even margin", "%")
+        (self.run / "verification" / "v01.verdicts.jsonl").write_text(
+            json.dumps({"id": "c01-004", "verdict": "contradicted", "lens": "contrary"}) + "\n")
+        self.assertIn("gate", self.problem(gates=[{"id": rid, "threshold_of": "margin"}]))
 
     def test_contrary_rows_in_the_pack_must_be_weighed(self):
         self.assertIn("contrary_considered", self.problem(contrary_considered=[]))
@@ -82,6 +91,11 @@ class CardsTest(unittest.TestCase):
         self.assertIn("gate", self.problem(gates=5))
         self.assertIn("term_months", self.problem(annualized=5))
         self.assertIn("must equal", self.problem(model_inputs=huge))
+
+    def test_non_finite_model_inputs_are_refused(self):
+        for v in (float("inf"), "inf", float("nan"), "-Infinity"):
+            with self.subTest(v=v):
+                self.assertIn("must equal", self.problem(model_inputs=[{"name": "p1_m", "value": v, "id": "d01-001"}]))
 
 
 if __name__ == "__main__":

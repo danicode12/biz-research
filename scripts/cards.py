@@ -3,6 +3,7 @@ numbers in its answer must resolve (resolve.py's rules); each number states its 
 mixes bases; an annualized value states its term and the row the term comes from; a gate is a calc row; contrary rows
 in the pack are weighed; a model input equals its row's value or carries a judgment."""
 import json
+import math
 
 import resolve
 from calc import row_value
@@ -72,15 +73,16 @@ def card_problem(run, job):
         if lacks:
             p.append(f"numbers: {n['id']} universe lacks {', '.join(lacks)}")
     for a in _list(card.get("annualized")):
-        ok = (isinstance(a, dict) and isinstance(a.get("term_months"), (int, float)) and a["term_months"] > 0
-              and _usable(led, a.get("term_source")))
+        t = a.get("term_months") if isinstance(a, dict) else None
+        ok = (isinstance(t, (int, float)) and not isinstance(t, bool) and 0 < t < 1e6
+              and _usable(led, a.get("id")) and _usable(led, a.get("term_source")))
         if not ok:
-            p.append(f"annualized {a.get('id') if isinstance(a, dict) else a}: needs term_months > 0 and a usable "
-                     "term_source row")
+            p.append(f"annualized {a.get('id') if isinstance(a, dict) else a}: needs a usable id, term_months > 0 "
+                     "and a usable term_source row")
     for g in _list(card.get("gates")):
         gid = g.get("id") if isinstance(g, dict) else None
-        if not (isinstance(gid, str) and gid.startswith("calc-") and gid in led):
-            p.append(f"gate {gid}: must be a calc row in the ledger (compute the threshold)")
+        if not (isinstance(gid, str) and gid.startswith("calc-") and _usable(led, gid)):
+            p.append(f"gate {gid}: must be a usable calc row in the ledger (compute the threshold)")
     if any(r.get("contrary") for r in pack) and not card["contrary_considered"]:
         p.append("contrary_considered is empty but the pack holds contrary rows: weigh at least one")
     for m in card["model_inputs"] if isinstance(card["model_inputs"], list) else [None]:
@@ -90,7 +92,7 @@ def card_problem(run, job):
         if m.get("id"):
             try:
                 v = float(m.get("value"))
-                ok = _usable(led, m["id"]) and abs(row_value(run, m["id"]) - v) <= 1e-9 * max(1.0, abs(v))
+                ok = math.isfinite(v) and _usable(led, m["id"]) and abs(row_value(run, m["id"]) - v) <= 1e-9 * max(1.0, abs(v))
             except (TypeError, ValueError, KeyError, OverflowError):
                 ok = False
             if not ok:
