@@ -64,7 +64,7 @@ class AgentsTest(unittest.TestCase):
     def test_every_command_a_card_runs_is_covered_by_the_allow_rules(self):  # final review (C I3)
         for card in AGENTS.glob("*.md"):
             for cmd in re.findall(r"`((?:python3|\S*\.venv/bin/python)\s[^`]*)`", card.read_text()):
-                self.assertRegex(cmd, r"^(python3 S/scripts/|S/\.venv/bin/python S/scripts/)", f"{card.name}: {cmd[:60]}")
+                self.assertRegex(cmd, r"^(python3 S/scripts/|S/\.venv/bin/python (S/scripts/|-c \"import sys; sys.path.insert\(0, 'S/scripts'\)))", f"{card.name}: {cmd[:60]}")
 
     def test_web_cards_never_fetch_around_fetch_py(self):  # B F4: 19 spoofed curl calls were denied
         for name in ("researcher", "verifier", "estimator", "red-teamer"):
@@ -75,6 +75,15 @@ class AgentsTest(unittest.TestCase):
             text = card.read_text()
             self.assertIn("never `sed`", text, card.name)
             self.assertIn("RUN/searchlog/tmp-<job>/", text, card.name)
+
+    def test_analysis_campaign_cards_exist_and_have_no_web_tools(self):
+        for name in ("tagger", "leaf-analyst", "card-checker", "reducer", "synthesizer", "integrator", "strategist",
+                     "judge", "reader"):
+            text = (AGENTS / f"{name}.md").read_text()
+            tools = re.search(r"^tools: (.+)$", text, re.M).group(1)
+            for web in ("WebSearch", "WebFetch", "firecrawl"):
+                self.assertNotIn(web, tools, f"{name}.md must not have web tools (internal data)")
+            self.assertIn("result.json", text)
 
 if __name__ == "__main__":
     unittest.main()

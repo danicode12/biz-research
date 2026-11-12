@@ -90,6 +90,14 @@ class WaveRunTest(unittest.TestCase):
     def test_args_given_as_a_json_string_still_dispatch(self):
         self.assertEqual(run_wave(json.dumps(self.ARGS))["result"]["launched"], 7)
 
+    def test_analysis_campaign_roles_dispatch_to_their_cards(self):
+        ids = ["t01", "l01", "h01", "u01", "s01", "i01", "o01", "j01", "q01"]
+        out = run_wave({**self.ARGS, "typed": [], "jobs": [{"id": i} for i in ids]})
+        labels = sorted(c["opts"]["label"] for c in out["calls"])
+        self.assertEqual(labels, ["h01 card-checker", "i01 integrator", "j01 judge", "l01 leaf-analyst", "o01 strategist",
+                                  "q01 reader", "s01 synthesizer", "t01 tagger", "u01 reducer"])
+        self.assertEqual(out["result"]["skipped"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

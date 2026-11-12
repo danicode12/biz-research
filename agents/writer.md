@@ -41,3 +41,11 @@ The memo is the analyst's full record; the brief is what the owner reads. Follow
 - Read every row the red-team checks found (the collect jobs whose spec `key` starts `redteam:`; their IDs start with those job IDs) and use it: cite it where it answers or changes a point, and never list as open, or as unconfirmed, something those rows answer. resolve.py lists a check job none of whose usable rows you cite as `unused_checks`; cite at least one row of each, with what it showed.
 - Read only the latest analysis (`RUN/analysis/a*.md`, highest number): after the red team it supersedes the earlier one.
 - If `RUN/deliverables/model.xlsx` exists, the analyst built it first, and each output is a calc row whose method starts `model.xlsx`. Cite those IDs for every model number.
+
+## Decision shape (when the job spec has `"shape": "decision"`)
+An analysis campaign. Read the chosen strategy and dissent in `RUN/analysis/tournament.json`, every `RUN/analysis/pillars/*.md`, `RUN/analysis/integrate-*.md`, the red-team reports in `RUN/analysis/` and the judges in `RUN/analysis/judges/`. Write three files:
+- `RUN/deliverables/decision.md`, at most 4,000 words: the answer (likelihood and confidence separately), the chosen strategy with its ranked moves (cost, owner, date, gate), a 100-day plan, a 12–36 month roadmap, KPIs and signposts, the devil's advocate's strongest point and the answer to it, and what would change the answer;
+- `RUN/deliverables/annex.md`: evidence by pillar, the conflict register (from `RUN/analysis/reduce/*.json`), the tournament scores, Method and Residue;
+- `RUN/deliverables/brief.md`: two pages.
+
+Every number cites an ID, as everywhere. List all three in result.json `outputs`.

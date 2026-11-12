@@ -9,7 +9,10 @@ export const meta = {
 // scripts decide what runs, and the agents write their results to disk. Same prompt shape and options for
 // every job of a role, so the built-in same-prefix cache stagger works.
 const ROLES = { c: 'researcher', v: 'verifier', w: 'writer', g: 'grader', f: 'gap-finder', e: 'estimator',
-  a: 'analyst', r: 'red-teamer', p: 'pilot-reviewer' }
+  a: 'analyst', r: 'red-teamer', p: 'pilot-reviewer',
+  // analysis campaign (references/analysis-campaign.md)
+  t: 'tagger', l: 'leaf-analyst', h: 'card-checker', u: 'reducer', s: 'synthesizer', i: 'integrator',
+  o: 'strategist', j: 'judge', q: 'reader' }
 const KNOWN = new Set([...Object.values(ROLES), 'smoke'])
 
 phase('Wave')
