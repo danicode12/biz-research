@@ -3,11 +3,12 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
-from common import DEFAULT_WAVE_CAP, MARKER, SKILL_DIR, clean_captures, research_root, run_dir
+from common import DEFAULT_WAVE_CAP, MARKER, SKILL_DIR, clean_captures, log_event, research_root, run_dir
 
 SUBDIRS = ["jobs", "evidence", "sources", "searchlog", "verification", "analysis", "drafts", "deliverables"]
 TEMPLATES = ["BRIEF.md", "PLAN.md"]
@@ -35,6 +36,42 @@ def new_run(slug, root="research", day=None):
         if not (kb / name).exists():
             (kb / name).write_text(head)
     return run
+
+
+CARRY_DROP = ("STATUS.md", "fit.json", "stop.json", ".lock")  # engine state of the old run, never resumed
+
+
+def carry(new, old):
+    """Start an analysis campaign from a finished run. NEW is a clone of OLD (an APFS clone, else a copy), so every
+    evidence ID, snapshot, verdict and calc row keeps its identity. OLD's deliverables, analyses, model spec, BRIEF.md
+    and PLAN.md move to prior/ folders; a fresh BRIEF.md and PLAN.md are copied in. Old job files stay in jobs/
+    (all done or failed): new_job numbers new jobs from them, so a new c01 never appends to the old evidence/c01.jsonl."""
+    old, new = Path(old), Path(new)
+    if new.exists():
+        raise ValueError(f"{new} already exists: carry makes a new run folder")
+    if not (old / "ledger.csv").is_file():
+        raise ValueError(f"{old} has no ledger.csv: carry needs a finished run")
+    new.parent.mkdir(parents=True, exist_ok=True)
+    if subprocess.run(["cp", "-c", "-pR", str(old), str(new)], capture_output=True).returncode != 0:
+        if new.exists():
+            shutil.rmtree(new)
+        shutil.copytree(old, new)  # copy2 keeps mtimes, so merge's quote cache still matches
+    moves = [(f, new / "deliverables" / "prior") for f in (new / "deliverables").glob("*") if f.is_file()]
+    moves += [(f, new / "analysis" / "prior") for f in (new / "analysis").glob("a*.md")]
+    moves += [(f, new / "analysis" / "prior") for f in [new / "analysis" / "model.json"] if f.is_file()]
+    moves += [(new / t, new / "prior") for t in TEMPLATES if (new / t).is_file()]
+    for f, dest in moves:
+        dest.mkdir(parents=True, exist_ok=True)
+        f.rename(dest / f.name)
+    for t in TEMPLATES:
+        shutil.copy(SKILL_DIR / "templates" / t, new / t)
+    for name in CARRY_DROP:
+        (new / name).unlink(missing_ok=True)
+    with (new / "ledger.csv").open(encoding="utf-8") as f:
+        rows = max(sum(1 for _ in f) - 1, 0)
+    log_event(new, "carry", f"carried from {old.name}: {rows} ledger rows; prior answer in deliverables/prior/",
+              next_step="analysis-campaign 1: intake")
+    return {"run": str(new), "from": str(old), "rows": rows}
 
 
 def parse_checklist(plan_text):
@@ -74,10 +111,15 @@ def main(argv=None):
     n.add_argument("slug")
     n.add_argument("--root", default="research")
     n.add_argument("--date")
+    c = sub.add_parser("carry")
+    c.add_argument("new")
+    c.add_argument("--from", dest="old", required=True)
     sub.add_parser("checklist").add_argument("run")
     a = ap.parse_args(argv)
     if a.cmd == "new":
         print(new_run(a.slug, a.root, a.date))
+    elif a.cmd == "carry":
+        print(json.dumps(carry(a.new, a.old), indent=2))
     else:
         print(json.dumps(write_checklist(a.run), indent=2, ensure_ascii=False))
 
