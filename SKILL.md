@@ -25,7 +25,7 @@ You are the **conductor**. You interview, plan, launch agents, run scripts and k
 
 ## Resume (new session, after compaction, or "continue biz-research <run>")
 1. `python3 $S/scripts/status.py render RUN`, then read RUN/STATUS.md and the last 10 lines of RUN/log.jsonl.
-2. If RUN/log.jsonl has no `approval` line, the plan was never approved: continue at §2 (show PLAN.md, ask for approval), whatever the tier. Otherwise, a Deep or Campaign run (PLAN.md's tier, or STATUS has an "## Engine" section): read `references/engine.md` now and follow its §5 Resume instead of steps 3–4. `jobs.py lock RUN` tells you whether a wave in flight can still be alive.
+2. If RUN/log.jsonl has no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved: continue at §2 (show PLAN.md, ask for approval; a carried run at references/analysis-campaign.md §0 step 2), whatever the tier. Otherwise, a Deep or Campaign run (PLAN.md's tier, or STATUS has an "## Engine" section): read `references/engine.md` now and follow its §5 Resume instead of steps 3–4. `jobs.py lock RUN` tells you whether a wave in flight can still be alive.
 3. `python3 $S/scripts/jobs.py pending RUN`, then continue at the step STATUS "Next" names (a section number below). Jobs listed as pending already exist: never create them again. Validate the ones with a result file first (Next names them); launch only pending agent jobs that have no result file and no running agent. Finished jobs stay finished. Never restart a run from scratch.
 4. Before relaunching pending jobs, check whether agents launched in this session are still running (pending background-agent notifications, or result files appearing). Never launch a second agent on a job that still has a running agent.
 
@@ -41,7 +41,7 @@ Each wave: `jobs.py lock RUN` → `stoprule.py RUN` (fired: go to verification) 
 
 ## 1. Interview
 Follow `references/sizing.md` (AskUserQuestion, at most 4 questions per call, 1–2 calls). The effort tier is always one of the questions, with your recommendation. The second call asks the facts that would flip the answer (sizing.md). Record every number the owner gives about their own business (the growth baseline too) in BRIEF.md's Owner facts entry: the deliverables cite them `[brief]`. Then:
-- `python3 $S/scripts/run_init.py new "<slug>"` creates RUN and prints its path.
+- `python3 $S/scripts/run_init.py new "<slug>"` creates RUN and prints its path (analysis campaign: `run_init.py carry` instead, references/analysis-campaign.md §0).
 - Fill RUN/BRIEF.md in the owner's words.
 
 ## 2. Plan

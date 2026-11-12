@@ -76,7 +76,7 @@ Each job here runs as waves (§2 steps 1, 3, 4, 5) until it is done or failed (`
 4. Then SKILL.md §4 and §5. After the lessons, run `jobs.py unlock RUN`: it releases the lock and `research/.active.json`, so the mod stops resuming the run.
 
 ## 5. Resume (new session, after compaction, or after "continue biz-research <run>")
-First: if `RUN/log.jsonl` has no `approval` line, the plan was never approved. Go to SKILL.md §2 (show PLAN.md and ask for approval) and take no lock and run no wave before it.
+First: if `RUN/log.jsonl` has no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved. Go to SKILL.md §2 (show PLAN.md and ask for approval; a carried run: references/analysis-campaign.md §0 step 2) and take no lock and run no wave before it.
 0. If this session is not in auto mode, ask the owner to switch first (SKILL.md §2): workflow agents cannot answer permission prompts. `setup.py awake` (caffeinate belongs to one Claude Code process; it prints "already held" if this one holds it). Redo §1 step 7 (`--typed`) for this session's agent types. If STATUS shows "PAUSED BY THE OWNER", this "continue" is the owner's (the mod never sends one for an owner pause): run `usage.py resume RUN` first.
 1. SKILL.md Resume step 1 (STATUS and the log).
 2. `jobs.py lock RUN`:
@@ -94,7 +94,7 @@ First: if `RUN/log.jsonl` has no `approval` line, the plan was never approved. G
    - `engine: paused by the owner; then <step>`: that step, once `usage.py resume RUN` has run (step 0).
    - `engine: verification ...` (the stop rule's own line): §3 step 1.
    - A SKILL.md step (`3.8 ...`, `4 deliver`, `5 lessons`): that step, with §4.3's changes. `done`: run `jobs.py unlock RUN` if STATUS still shows a lock, and stop.
-   - `analysis-campaign <section>.<step>: ...`: that step of references/analysis-campaign.md, once log.jsonl has an `approval` line after its `carry` line (the carried log holds the source run's approval); without one, analysis-campaign §0 step 2.
+   - `analysis-campaign <section>.<step>: ...`: that step of references/analysis-campaign.md.
    - Anything else: before `stop.json` exists, §2 step 1; after it, the step after the latest `stage` line in log.jsonl ("collection stopped": §3 step 2; "verified": §4.1; "analyzed": §4.2; "red-teamed": §4.3; "graded" or "shipped with residue": SKILL.md §4).
    Every step is safe to re-enter: never create a job twice, never compute an ensemble twice, and never redo `verification/audit-sample.json` or `verification/audit.json`.
 

@@ -72,7 +72,7 @@ def carry(new, old):
     with (new / "ledger.csv").open(encoding="utf-8") as f:
         rows = max(sum(1 for _ in f) - 1, 0)
     log_event(new, "carry", f"carried from {old.name}: {rows} ledger rows; prior answer in deliverables/prior/",
-              next_step="analysis-campaign 1: intake")
+              next_step="analysis-campaign 0.2: brief and plan")
     return {"run": str(new), "from": str(old), "rows": rows}
 
 

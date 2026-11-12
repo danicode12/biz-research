@@ -90,13 +90,26 @@ class WaveRunTest(unittest.TestCase):
     def test_args_given_as_a_json_string_still_dispatch(self):
         self.assertEqual(run_wave(json.dumps(self.ARGS))["result"]["launched"], 7)
 
+    CAMPAIGN = ["tagger", "leaf-analyst", "card-checker", "reducer", "synthesizer", "integrator", "strategist", "judge",
+                "reader"]
+
     def test_analysis_campaign_roles_dispatch_to_their_cards(self):
         ids = ["t01", "l01", "h01", "u01", "s01", "i01", "o01", "j01", "q01"]
-        out = run_wave({**self.ARGS, "typed": [], "jobs": [{"id": i} for i in ids]})
+        out = run_wave({**self.ARGS, "typed": self.CAMPAIGN, "jobs": [{"id": i} for i in ids]})
         labels = sorted(c["opts"]["label"] for c in out["calls"])
         self.assertEqual(labels, ["h01 card-checker", "i01 integrator", "j01 judge", "l01 leaf-analyst", "o01 strategist",
                                   "q01 reader", "s01 synthesizer", "t01 tagger", "u01 reducer"])
         self.assertEqual(out["result"]["skipped"], [])
+        self.assertTrue(all(c["opts"]["agentType"].startswith("biz-research:") for c in out["calls"]))
+
+    def test_an_untyped_campaign_role_is_never_launched(self):  # an untyped agent has web tools
+        out = run_wave({**self.ARGS, "typed": ["researcher"], "jobs": [{"id": "l01"}, {"id": "c01"}]})
+        self.assertEqual([c["opts"]["label"] for c in out["calls"]], ["c01 researcher"])
+        self.assertEqual(out["result"]["skipped"], ["l01"])
+        self.assertEqual(out["result"]["untyped"], {"l01": "untyped campaign role: needs biz-research:leaf-analyst"})
+        self.assertEqual(out["result"]["launched"], 1)
+        out = run_wave({**self.ARGS, "typed": ["leaf-analyst"], "jobs": [{"id": "l01"}]})
+        self.assertEqual(out["calls"][0]["opts"]["agentType"], "biz-research:leaf-analyst")
 
 
 if __name__ == "__main__":

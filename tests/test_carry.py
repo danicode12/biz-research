@@ -45,7 +45,9 @@ class CarryTest(unittest.TestCase):
             self.assertIn("Plan", (new / "PLAN.md").read_text())  # a fresh template
             for f in ("STATUS.md", "fit.json", "stop.json", ".lock"):
                 self.assertFalse((new / f).exists(), f)
-            self.assertEqual(read_jsonl(new / "log.jsonl")[-1]["event"], "carry")
+            last = read_jsonl(new / "log.jsonl")[-1]
+            self.assertEqual(last["event"], "carry")
+            self.assertEqual(last["next"], "analysis-campaign 0.2: brief and plan")  # carry runs before the interview
             self.assertTrue((old / "deliverables" / "memo.md").exists())  # the source run is untouched
             # the old jobs stay in jobs/, so new IDs never reuse an old evidence shard
             self.assertEqual(jobs.new_job(new, "collect", {"question": "q"}), "c02")

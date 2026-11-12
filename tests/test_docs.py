@@ -61,7 +61,7 @@ class DocsTest(unittest.TestCase):
             "references/engine.md": [
                 "act on it only if its `wave` is the wave STATUS shows in flight",  # C #52, A Task 20
                 "when both waves ran the same single job",  # A I4
-                "no `approval` line, the plan was never approved",  # C I1
+                "no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved",  # C I1
                 "fix it and run admit again",  # A M7
                 "one Deep or Campaign run per project",  # B M9
                 "is batched once more, then stays unverified",  # C I4
@@ -72,7 +72,7 @@ class DocsTest(unittest.TestCase):
                 "never fires before one gap-finder round has run",  # A M10
                 "and a collection wave after the latest admitted round",  # A re-review
                 "(Campaign: only on 2 of 3 votes)", "highest-numbered `RUN/jobs/f<NN>.json`"],  # C re-review
-            "SKILL.md": ["no `approval` line, the plan was never approved", "copy the template's `hints`"],  # C I1, C minor 9
+            "SKILL.md": ["no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved", "copy the template's `hints`"],  # C I1, C minor 9
             "references/evidence.md": [
                 "pilotreview `p`", "Every formula starts with `=`", "R1C1", "is not in the quote", "--usable-facts",
                 "2 of the 3", "never measured for that window", "only under its own job's ID",
@@ -238,6 +238,17 @@ class DocsTest(unittest.TestCase):
             self.assertIn(must, ref)
         self.assertIn("`analysis-campaign <section>.<step>: ...`", (ROOT / "references" / "engine.md").read_text())
         self.assertIn("§1 steps 1, 2 and 7", (ROOT / "SKILL.md").read_text())
+
+    def test_analysis_campaign_fixes_round_2(self):
+        ref = (ROOT / "references" / "analysis-campaign.md").read_text()
+        for must in ("never run these roles untyped", '"key": "redteam-strategy:<n>"', "`brief not public`",
+                     "never to a collect job", '`"items": []`'):
+            self.assertIn(must, ref)
+        self.assertNotIn('"key": "redteam:<n>"', ref)
+        eng, skill = (ROOT / "references" / "engine.md").read_text(), (ROOT / "SKILL.md").read_text()
+        for doc in (eng, skill):
+            self.assertIn("none after its `carry` line", doc)
+        self.assertIn("(analysis campaign: `run_init.py carry` instead", skill)
 
 if __name__ == "__main__":
     unittest.main()
