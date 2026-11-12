@@ -62,11 +62,8 @@ def check(run, job, feet=None):
     if not rows:
         raise ValueError(f"evidence/{job}.jsonl has no found rows to check")
     foot_report, in_bad_foot = _feet(run, feet)
-    v = jobs.new_job(run, "verify", {"claims": [r["id"] for r in rows], "lenses": ["numbers"],
-                                     "key": f"intake-check:{job}:{len(list((run / 'jobs').glob('v*.json')))}",
-                                     "local": True})
-    lines, supported, unverified = [], 0, []
-    for r in rows:
+    lines, supported, unverified, unsupported = [], 0, [], []
+    for r in rows:  # every verdict first: a failure while judging must leave no verify job behind
         if not quote_ok(run, r, set()):
             verdict, note = "unsupported", "value not in its quote, or quote not in the snapshot"
         elif r["id"] in in_bad_foot:
@@ -77,8 +74,13 @@ def check(run, job, feet=None):
         supported += verdict == "supported"
         if verdict == "unverified":
             unverified.append(r["id"])
+        elif verdict == "unsupported":
+            unsupported.append(r["id"])
         lines.append({"id": r["id"], "lens": "numbers", "verdict": verdict, "passage": r.get("quote", ""),
                       "note": f"local check (intake.py): {note}"})
+    v = jobs.new_job(run, "verify", {"claims": [r["id"] for r in rows], "lenses": ["numbers"],
+                                     "key": f"intake-check:{job}:{len(list((run / 'jobs').glob('v*.json')))}",
+                                     "local": True})
     vp = run / "verification" / f"{v}.verdicts.jsonl"
     vp.parent.mkdir(exist_ok=True)
     vp.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
@@ -88,7 +90,8 @@ def check(run, job, feet=None):
     ok, why = jobs.validate(run, v)
     if not ok:
         raise RuntimeError(f"verify job {v} did not validate: {why}")
-    return {"verify_job": v, "supported": supported, "unverified": unverified, "feet": foot_report}
+    return {"verify_job": v, "supported": supported, "unverified": unverified, "unsupported": unsupported,
+            "feet": foot_report}
 
 
 def main(argv=None):
@@ -111,7 +114,7 @@ def main(argv=None):
         feet = json.loads(Path(a.feet).read_text(encoding="utf-8")) if a.feet else None
         out = check(a.run, a.job, feet)
     print(json.dumps(out, indent=2, ensure_ascii=False))
-    sys.exit(0 if a.cmd == "extract" or not out["unverified"] else 1)
+    sys.exit(0 if a.cmd == "extract" or not (out["unverified"] or out["unsupported"]) else 1)
 
 
 if __name__ == "__main__":

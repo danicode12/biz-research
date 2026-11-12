@@ -369,6 +369,9 @@ def launchable(run, now=None):
         t = specs[j]["type"]
         if (t in ("write", "grade") and others) or (t == "grade" and writing):
             held.add(j)
+    for j in ready:
+        if specs[j]["type"] == "verify" and specs[j].get("local"):
+            held.add(j)  # a local verify job (internal rows) is completed only by intake.py check, never launched
     # planner jobs first: the room fit trims to goes to the gap-finder and pilot reviews before collect jobs
     launch = sorted((j for j in ready if j not in held), key=lambda j: j[0] not in "pf")
     return {"launch": launch, "held": [j for j in ready if j in held], "needs_review": review}
@@ -510,6 +513,8 @@ def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
         r = led.get(rid)
         if not r or rid in seen or r.get("type") == "INFERENCE" or r.get("quote_ok") == "False":
             return False
+        if (urllib.parse.urlparse(r.get("url") or "").hostname or "").endswith(".invalid"):
+            return False  # internal rows never reach a web verifier: only intake.py check verifies them
         return r.get("verification") in ("unsupported", "contradicted") if adjudicate else True
 
     # coverage lists a refuted row under `contradicted`, not `rows` (it supports nothing): it is still load-bearing

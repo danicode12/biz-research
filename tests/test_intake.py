@@ -1,6 +1,7 @@
 # tests/test_intake.py
 import json
 import sys
+import csv
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ import analysis_fixture as fx
 import intake
 import jobs
 import ledger_add
+import merge
 from common import read_jsonl
 
 
@@ -67,6 +69,63 @@ class IntakeTest(unittest.TestCase):
                     for c in json.loads(p.read_text()).get("claims", []) if p.stem != out["verify_job"]]
             self.assertNotIn("d01-001", sent)
             self.assertIn("c01-001", sent)  # external rows still go to the web verifiers
+
+    def _sent(self, run, skip):
+        return [c for p in (run / "jobs").glob("v*.json") if p.stem not in skip
+                for c in json.loads(p.read_text()).get("claims", [])]
+
+    def test_internal_row_added_after_check_is_never_batched(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            v = intake.check(run, "d01")["verify_job"]
+            with (run / "evidence" / "d01.jsonl").open("a") as f:
+                f.write(json.dumps(dict(fx.INTERNAL_ROW, id="d01-002")) + "\n")
+            merge.merge(run)
+            jobs.verify_batches(run)
+            self.assertNotIn("d01-002", self._sent(run, {v}))
+            self.assertIn("c01-001", self._sent(run, {v}))
+
+    def test_internal_row_with_a_stale_unsupported_verdict_is_never_adjudicated_on_the_web(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            ev = run / "evidence" / "d01.jsonl"
+            good = json.loads(ev.read_text())
+            ev.write_text(json.dumps(dict(good, value=99.9)) + "\n")
+            v = intake.check(run, "d01")["verify_job"]
+            ev.write_text(json.dumps(good) + "\n")
+            merge.merge(run)
+            with (run / "ledger.csv").open(encoding="utf-8") as f:
+                led = {r["id"]: r for r in csv.DictReader(f)}
+            self.assertEqual((led["d01-001"]["verification"], led["d01-001"]["quote_ok"]), ("unsupported", "True"))
+            before = {p.stem for p in (run / "jobs").glob("v*.json")}
+            jobs.verify_batches(run, adjudicate=True)
+            self.assertNotIn("d01-001", self._sent(run, before))
+
+    def test_a_pending_local_verify_job_is_held_never_launched(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            v = jobs.new_job(run, "verify", {"claims": ["d01-001"], "lenses": ["numbers"], "local": True})
+            out = jobs.launchable(run)
+            self.assertIn(v, out["held"])
+            self.assertNotIn(v, out["launch"])
+
+    def test_check_lists_unsupported_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            ev = run / "evidence" / "d01.jsonl"
+            ev.write_text(json.dumps(dict(json.loads(ev.read_text()), value=99.9)) + "\n")
+            out = intake.check(run, "d01")
+            self.assertEqual((out["unsupported"], out["supported"]), (["d01-001"], 0))
+
+    def test_a_failure_while_judging_leaves_no_verify_job_behind(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            ev = run / "evidence" / "d01.jsonl"
+            ev.write_text(json.dumps(dict(json.loads(ev.read_text()), snapshot=5)) + "\n")
+            before = set((run / "jobs").glob("v*.json"))
+            with self.assertRaises(Exception):
+                intake.check(run, "d01")
+            self.assertEqual(set((run / "jobs").glob("v*.json")), before)
 
 
 if __name__ == "__main__":
