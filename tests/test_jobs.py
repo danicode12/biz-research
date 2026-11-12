@@ -285,6 +285,18 @@ class JobsTest(unittest.TestCase):
             self.assertIn("no collect template named 'nope'", err.getvalue())
             self.assertEqual(jobs.all_ids(run), ["c01", "c02"])
 
+    def test_a_job_waits_for_the_jobs_it_runs_after(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            a = jobs.new_job(run, "leaf", {"leaf": "P1.1.1"})
+            u = jobs.new_job(run, "reduce", {"sub": "P1.1", "after": [a]})
+            got = jobs.launchable(run)
+            self.assertIn(a, got["launch"])
+            self.assertIn(u, got["held"])
+            jobs.fail(run, a, "test")  # a failed job holds nothing back: it is a disclosed gap
+            self.assertIn(u, jobs.launchable(run)["launch"])
+
+
 def finish(run, jid):
     """A collect job's agent wrote one found row and a complete result; validate it."""
     row = {"id": f"{jid}-001", "state": "found", "snapshot": "sources/x.txt"}

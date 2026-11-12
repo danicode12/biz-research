@@ -139,9 +139,11 @@ def module_problems(path):
         return [f"{path.name}: must be a JSON object"]
     if path.stem == "core":
         return []
-    return [f"{path.name}: {sec} name {e.get('name')!r} must start with {path.stem}_"
-            for sec in ("inputs", "workings", "outputs") for e in m.get(sec) or []
-            if isinstance(e, dict) and not str(e.get("name") or "").startswith(f"{path.stem}_")]
+    bad = [f"{path.name}: {sec} must be a list" for sec in ("inputs", "workings", "outputs")
+           if m.get(sec) is not None and not isinstance(m[sec], list)]
+    return bad + [f"{path.name}: {sec} name {e.get('name')!r} must start with {path.stem}_"
+                  for sec in ("inputs", "workings", "outputs") if isinstance(m.get(sec), list) for e in m[sec]
+                  if isinstance(e, dict) and not str(e.get("name") or "").startswith(f"{path.stem}_")]
 
 
 def load_modules(folder):

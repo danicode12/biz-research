@@ -15,7 +15,11 @@ from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process
 from merge import SEVERITY
 
 LETTERS = {"collect": "c", "datapull": "d", "extract": "x", "verify": "v", "estimate": "e",
-           "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g", "pilotreview": "p"}
+           "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g", "pilotreview": "p",
+           # analysis campaign (references/analysis-campaign.md)
+           "tag": "t", "leaf": "l", "check": "h", "reduce": "u", "synth": "s", "integrate": "i",
+           "strategist": "o", "judge": "j", "reader": "q"}
+ANALYSIS_TYPES = ("tag", "leaf", "check", "reduce", "synth", "integrate", "strategist", "judge", "reader")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 TERMINAL = {"complete", "not_found", "blocked"}
 MAX_ATTEMPTS = 3
@@ -267,6 +271,10 @@ def check_result(run, jid):
                 if gaps:
                     return (f"no verdict line for {', '.join(gaps[:10])}{' and more' if len(gaps) > 10 else ''}: write "
                             "one line per claim and lens (verdict unverified, with the reason, for a lens you could not apply)")
+            if job["type"] in ANALYSIS_TYPES:
+                import analysis_jobs  # here, not at the top: analysis_jobs imports model, which imports merge
+                if why := analysis_jobs.problem(run, job, res):
+                    return why
     return ""
 
 
@@ -372,6 +380,12 @@ def launchable(run, now=None):
     for j in ready:
         if specs[j]["type"] == "verify" and specs[j].get("local"):
             held.add(j)  # a local verify job (internal rows) is completed only by intake.py check, never launched
+    # analysis campaign: a job waits for every job its spec lists in `after` that is still pending (done or failed
+    # ones no longer hold it: a failed leaf is a gap its reducer discloses)
+    pend_set = set(pend)
+    for j in ready:
+        if any(a in pend_set for a in specs[j].get("after") or []):
+            held.add(j)
     # planner jobs first: the room fit trims to goes to the gap-finder and pilot reviews before collect jobs
     launch = sorted((j for j in ready if j not in held), key=lambda j: j[0] not in "pf")
     return {"launch": launch, "held": [j for j in ready if j in held], "needs_review": review}
