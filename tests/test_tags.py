@@ -1,4 +1,3 @@
-# tests/test_tags.py
 import json
 import sys
 import tempfile
@@ -65,6 +64,58 @@ class TagsTest(unittest.TestCase):
         self.assertEqual(tags.agreement(self.run, "t02"), {"topic": 1.0, "line": 0.0})
         spec = tags.audit_spec(self.run, frac=1.0, seed=1)
         self.assertEqual((spec["rows"], spec["audit"]), (["c01-003"], True))
+
+    def _tagfile(self, name, *lines):
+        d = self.run / "analysis" / "tags"
+        d.mkdir(exist_ok=True)
+        (d / f"{name}.jsonl").write_text("".join((l if isinstance(l, str) else json.dumps(l)) + "\n" for l in lines))
+
+    def test_load_tags_ignores_lines_with_bad_id_or_tags(self):
+        tags.write_rule(self.run)
+        self._tagfile("t01", {"tags": {"topic": ["margin"]}}, {"id": ["x"], "tags": {"topic": ["margin"]}},
+                      {"id": "c01-003", "tags": ["margin"]}, [1], {"id": "c01-003", "tags": {"topic": ["margin"]}})
+        self.assertIn("margin", tags.load_tags(self.run)["c01-003"]["topic"])
+
+    def test_tag_file_problem_never_raises_on_malformed_lines(self):
+        tags.write_rule(self.run)
+        job = {"id": "t01", "rows": ["c01-003"]}
+        good = {"id": "c01-003", "tags": {"topic": ["margin"]}}
+        for bad in ({"id": 5, "tags": {}}, {"id": ["c01-003"], "tags": {}}, {"id": "c01-003", "tags": ["margin"]},
+                    {"id": "c01-003", "tags": {"topic": [["margin"]]}}, {"id": "c01-003", "tags": {"topic": [{"a": 1}]}},
+                    {"id": "c01-003"}, [1]):
+            self._tagfile("t01", good, bad)
+            self.assertTrue(tags.tag_file_problem(self.run, job), bad)
+        self._tagfile("t01", {"id": "c01-003", "tags": {"topic": "margin"}})  # bare string is one value
+        self.assertEqual(tags.tag_file_problem(self.run, job), "")
+        self._tagfile("t01", {"id": "c01-003", "tags": {}})  # a row with no applicable value is fine
+        self.assertEqual(tags.tag_file_problem(self.run, job), "")
+        self._tagfile("t01", good, {"id": "z99-001", "tags": {}})
+        self.assertIn("rows not in the job: z99-001", tags.tag_file_problem(self.run, job))
+
+    def test_agreement_skips_bad_lines_and_rejects_an_empty_audit(self):
+        tags.write_rule(self.run)
+        self._tagfile("t01", {"id": "c01-003", "tags": {"topic": ["margin"]}}, {"id": 1, "tags": {}}, "{bad")
+        self._tagfile("t02", {"id": "c01-003", "tags": {"topic": ["margin"]}}, {"id": "c01-004", "tags": "x"})
+        self.assertEqual(tags.agreement(self.run, "t02"), {"topic": 1.0})
+        self._tagfile("t03", {"id": None, "tags": {}})
+        for job in ("t03", "t04"):
+            with self.assertRaisesRegex(ValueError, f"analysis/tags/{job}.jsonl has no tagged rows"):
+                tags.agreement(self.run, job)
+
+    def test_stray_files_ignored_and_job_ids_sort_numerically(self):
+        tags.write_rule(self.run)
+        self._tagfile("notes", {"id": "c01-003", "tags": {"topic": ["weather"]}})
+        self._tagfile("t100", {"id": "c01-003", "tags": {"topic": ["margin"]}})
+        self._tagfile("t11", {"id": "c01-003", "tags": {"topic": ["contracts"]}})
+        self.assertNotIn("weather", tags.load_tags(self.run)["c01-003"]["topic"])
+        self.assertEqual(tags.agreement(self.run, "t100"), {"topic": 0.0})  # t11 is the first tagging
+
+    def test_blank_keywords_tag_nothing(self):
+        t = json.loads(json.dumps(fx.TREE))
+        t["vocab"]["topic"]["empty"] = ["", "  "]
+        fx.write_tree(self.run, t)
+        tags.write_rule(self.run)
+        self.assertTrue(all("empty" not in v.get("topic", []) for v in tags.load_tags(self.run).values()))
 
 
 if __name__ == "__main__":

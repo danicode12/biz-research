@@ -6,7 +6,6 @@ import argparse
 import json
 import random
 import re
-import sys
 from pathlib import Path
 
 from common import read_jsonl, run_dir
@@ -21,7 +20,9 @@ def tree(run):
 
 
 def _kw(words):
-    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(w.lower()) for w in words) + r")(?![a-z0-9])")
+    """The keyword pattern, or None when there is no non-blank keyword (an empty alternative matches every row)."""
+    ws = [str(w).lower() for w in words if str(w).strip()]
+    return re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(w) for w in ws) + r")(?![a-z0-9])") if ws else None
 
 
 def _usable_evidence(run):
@@ -45,7 +46,7 @@ def rule_tags(run):
     run = run_dir(run)
     t = tree(run)
     vocab = t.get("vocab") or {}
-    pats = {f: {v: _kw(ws) for v, ws in (vocab.get(f) or {}).items() if ws} for f in FIELDS}
+    pats = {f: {v: p for v, ws in (vocab.get(f) or {}).items() if (p := _kw(ws))} for f in FIELDS}
     by_item, by_key, keys = t.get("by_item") or {}, t.get("by_key") or {}, _job_keys(run)
     out = []
     for r in _usable_evidence(run):
@@ -73,24 +74,30 @@ def write_rule(run):
 
 
 def _agent_files(run):
-    return sorted((run_dir(run) / "analysis" / "tags").glob("t*.jsonl"))
+    fs = [f for f in (run_dir(run) / "analysis" / "tags").glob("*.jsonl") if re.fullmatch(r"t\d{2,}", f.stem)]
+    return sorted(fs, key=lambda f: int(f.stem[1:]))
+
+
+def _lines(path):
+    """The usable lines of a tag file: objects with a string id and an object tags (agent files are untrusted)."""
+    return [r for r in read_jsonl(path) if isinstance(r, dict) and isinstance(r.get("id"), str)
+            and isinstance(r.get("tags"), dict)]
 
 
 def load_tags(run):
     run = run_dir(run)
     out = {}
     for f in [run / "analysis" / "tags.rule.jsonl", *_agent_files(run)]:
-        for r in read_jsonl(f):
-            if isinstance(r, dict) and isinstance(r.get("tags"), dict):
-                cur = out.setdefault(r["id"], {})
-                for k, vals in r["tags"].items():
-                    if k in FIELDS and isinstance(vals, list):
-                        cur[k] = sorted(set(cur.get(k, [])) | {v for v in vals if isinstance(v, str)})
+        for r in _lines(f):
+            cur = out.setdefault(r["id"], {})
+            for k, vals in r["tags"].items():
+                if k in FIELDS and isinstance(vals, list):
+                    cur[k] = sorted(set(cur.get(k, [])) | {v for v in vals if isinstance(v, str)})
     return out
 
 
 def _agent_tagged(run):
-    return {r.get("id") for f in _agent_files(run) for r in read_jsonl(f) if isinstance(r, dict)}
+    return {r["id"] for f in _agent_files(run) for r in _lines(f)}
 
 
 def batches(run, size=100):
@@ -110,11 +117,13 @@ def audit_spec(run, frac=0.05, seed=1):
 
 def agreement(run, audit_job):
     run = run_dir(run)
-    audit = {r["id"]: r["tags"] for r in read_jsonl(run / "analysis" / "tags" / f"{audit_job}.jsonl")}
+    audit = {r["id"]: r["tags"] for r in _lines(run / "analysis" / "tags" / f"{audit_job}.jsonl")}
+    if not audit:
+        raise ValueError(f"analysis/tags/{audit_job}.jsonl has no tagged rows")
     first = {}
     for f in _agent_files(run):
         if f.stem != audit_job:
-            for r in read_jsonl(f):
+            for r in _lines(f):
                 first.setdefault(r["id"], r["tags"])
     fields = sorted({k for t in audit.values() for k in t} | {k for i in audit for k in first.get(i, {})})
     out = {}
@@ -129,13 +138,18 @@ def tag_file_problem(run, job):
     """'' if analysis/tags/<job>.jsonl tags every row in the job's spec, with fields and values from the vocab."""
     run = run_dir(run)
     vocab = tree(run).get("vocab") or {}
-    lines = [r for r in read_jsonl(run / "analysis" / "tags" / f"{job['id']}.jsonl") if isinstance(r, dict)]
-    missing = sorted(set(job.get("rows") or []) - {r.get("id") for r in lines})
-    if missing:
-        return f"analysis/tags/{job['id']}.jsonl has no line for {', '.join(missing[:10])}"
-    bad = sorted({f"{k}={v}" for r in lines for k, vals in (r.get("tags") or {}).items()
-                  for v in (vals if isinstance(vals, list) else [vals])
-                  if k not in FIELDS or v not in (vocab.get(k) or {})})
+    raw = read_jsonl(run / "analysis" / "tags" / f"{job['id']}.jsonl")
+    if any(not (isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("tags"), dict)) for r in raw):
+        return f"analysis/tags/{job['id']}.jsonl has a line without a string id and a tags object"
+    ids, rows = {r["id"] for r in raw}, set(job.get("rows") or [])
+    if rows - ids:
+        return f"analysis/tags/{job['id']}.jsonl has no line for {', '.join(sorted(rows - ids)[:10])}"
+    if ids - rows:
+        return f"analysis/tags/{job['id']}.jsonl tags rows not in the job: {', '.join(sorted(ids - rows)[:10])}"
+    vals = [(k, v) for r in raw for k, vs in r["tags"].items() for v in (vs if isinstance(vs, list) else [vs])]
+    if any(not isinstance(v, str) for _, v in vals):
+        return f"analysis/tags/{job['id']}.jsonl has a tag value that is not a string"
+    bad = sorted({f"{k}={v}" for k, v in vals if k not in FIELDS or v not in (vocab.get(k) or {})})
     return f"tags outside the vocab in tree.json: {', '.join(bad[:10])}" if bad else ""
 
 
