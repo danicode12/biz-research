@@ -7,7 +7,6 @@ it); and the calc rows whose inputs are all in the pack."""
 import argparse
 import json
 import statistics
-from pathlib import Path
 
 import tags
 from calc import unit_key
@@ -101,14 +100,20 @@ def build_all(run):
     return [build(run, l["id"], led, tg) for l in tags.tree(run).get("leaves") or []]
 
 
+def _sig(r):
+    return (r.get("id"), bool(r.get("contrary")), json.dumps(r.get("tags") or {}, sort_keys=True))
+
+
 def affected(run):
     run = run_dir(run)
     led, tg = load_ledger(run), tags.load_tags(run)
     out = []
     for l in tags.tree(run).get("leaves") or []:
         p = _path(run, l["id"])
-        saved = {r.get("id") for r in read_jsonl(p)} if p.exists() else None
-        if saved != {r["id"] for r in rows_for(run, l["id"], led, tg)}:
+        # id + contrary + tags, not credibility/verification: those churn on every verify wave (it would rerun nearly every
+        # leaf), rows that become unusable already leave the pack, and ledger values never change in place.
+        saved = {_sig(r) for r in read_jsonl(p)} if p.exists() else None
+        if saved != {_sig(r) for r in rows_for(run, l["id"], led, tg)}:
             out.append(l["id"])
     return out
 
@@ -123,6 +128,8 @@ def main(argv=None):
     sub.add_parser("affected")
     a = ap.parse_args(argv)
     if a.cmd == "build":
+        if not a.leaf and not a.all:
+            ap.error("give a leaf or --all")
         out = build_all(a.run) if a.all else build(a.run, a.leaf)
     else:
         out = affected(a.run)

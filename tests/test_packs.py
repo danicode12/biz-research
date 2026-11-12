@@ -39,15 +39,22 @@ class PacksTest(unittest.TestCase):
         self.assertEqual((s["internal"], s["contrary"], s["calc"]), (1, 1, 1))
         self.assertNotIn("c01-001", lines)  # another topic
 
-    def test_ranking_and_cap_keep_the_most_credible_rows(self):
+    def _kept(self, leaf, cap):
         old = packs.CAP
-        packs.CAP = 2
+        packs.CAP = cap
         try:
-            got = [r["id"] for r in packs.rows_for(self.run, "P1.1.1") if not r["internal"] and not r["contrary"]]
+            return [r["id"] for r in packs.rows_for(self.run, leaf) if not r["internal"] and not r["contrary"]]
         finally:
             packs.CAP = old
-        self.assertEqual(len(got), 2)
+
+    def test_ranking_and_cap_keep_the_most_credible_rows(self):
+        # the margin topic has only two capped rows (both B), so the cap keeps exactly those and the contrary one survives
+        self.assertEqual(self._kept("P1.1.1", 2), ["c01-004", "c01-006"])
         self.assertIn("c01-005", [r["id"] for r in packs.rows_for(self.run, "P1.1.1")])  # contrary rows survive the cap
+        # a leaf matching every row: credibility is 3 everywhere, so reliability decides (A before B before C)
+        fx.write_tree(self.run, {**fx.TREE, "leaves": [{"id": "ALL", "sub": "P1.1", "question": "all", "tags": {}}]})
+        self.assertEqual(self._kept("ALL", 2), ["c01-001", "c01-002"])
+        self.assertNotIn("c01-003", self._kept("ALL", 4))  # the lone C row is the first to go
 
     def test_affected_lists_leaves_whose_pack_changes(self):
         packs.build_all(self.run)
@@ -55,6 +62,33 @@ class PacksTest(unittest.TestCase):
         (self.run / "analysis" / "tags").mkdir()
         (self.run / "analysis" / "tags" / "t01.jsonl").write_text(
             json.dumps({"id": "c01-003", "tags": {"account": ["utility-a"]}}) + "\n")
+        self.assertEqual(packs.affected(self.run), ["P2.1.1"])
+
+    def test_affected_sees_a_tag_change_on_a_kept_row(self):
+        packs.build_all(self.run)
+        (self.run / "analysis" / "tags").mkdir()
+        (self.run / "analysis" / "tags" / "t01.jsonl").write_text(
+            json.dumps({"id": "c01-004", "tags": {"basis": ["statements"]}}) + "\n")  # rule tagged it management; still matches topic margin
+        self.assertEqual(packs.affected(self.run), ["P1.1.1"])
+
+    def test_affected_sees_a_contrary_flip_on_a_kept_row(self):
+        packs.build_all(self.run)
+        (self.run / "verification" / "v01.verdicts.jsonl").write_text(
+            json.dumps({"id": "c01-004", "lens": "refetch", "verdict": "partial"}) + "\n")
+        merge.merge(self.run)
+        self.assertTrue(next(r for r in packs.rows_for(self.run, "P1.1.1") if r["id"] == "c01-004")["contrary"])
+        self.assertEqual(packs.affected(self.run), ["P1.1.1"])
+
+    def test_affected_ignores_credibility_churn(self):
+        # verification waves change credibility on most rows; rows that become unusable leave the pack (membership)
+        packs.build_all(self.run)
+        p = self.run / "analysis" / "packs" / "P1.1.1.jsonl"
+        p.write_text("".join(json.dumps({**r, "credibility": 1}) + "\n" for r in read_jsonl(p)))
+        self.assertEqual(packs.affected(self.run), [])
+
+    def test_a_never_built_pack_is_affected(self):
+        packs.build_all(self.run)
+        (self.run / "analysis" / "packs" / "P2.1.1.jsonl").unlink()
         self.assertEqual(packs.affected(self.run), ["P2.1.1"])
 
     def test_unknown_leaf_is_an_error(self):
