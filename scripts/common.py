@@ -205,7 +205,7 @@ def is_deliverable(c):
     """A checklist or coverage entry the grader judges, never met by evidence: K01, K02, or one PLAN.md tags [D]."""
     return c.get("kind") == "deliverable" or (c.get("item") or c.get("id")) in DELIVERABLE_ITEMS
 
-PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0}
+PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0, "carry": None, "gap_cap": 40}
 DEFAULT_WAVE_CAP = {"deep": 8, "campaign": 30}  # gap-finder rounds when PLAN.md sets none, so every engine run ends
 
 

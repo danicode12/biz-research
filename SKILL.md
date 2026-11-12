@@ -133,7 +133,7 @@ Lessons are for future research: sources, queries and access. Write them after t
 Then `status.py log RUN stage "lessons saved" --next "done"`.
 
 ## Deep and Campaign tiers
-After §0–2 (the plan names the tier, and its Engine line gives the wave cap and usage per job), follow `references/engine.md` instead of §3, then §4–5. Deep runs waves of collection with a pilot for every fan-out of 5 or more jobs, a gap-finder between waves, verification of every load-bearing claim with an origin lens and adjudication, estimate ensembles, an analyst (and xlsx model), a clean-context red team, then the writer and the grader. Campaign adds a stratified sample audit and three adjudicators on contested claims.
+After §0–2 (the plan names the tier, and its Engine line gives the wave cap and usage per job), follow `references/engine.md` instead of §3, then §4–5. A PLAN.md with a **Carry:** line is an analysis campaign: re-planning from a finished run's ledger plus new internal documents. Follow references/analysis-campaign.md instead of engine.md §2–4 (engine.md §1, §5 and §6 still apply). Deep runs waves of collection with a pilot for every fan-out of 5 or more jobs, a gap-finder between waves, verification of every load-bearing claim with an origin lens and adjudication, estimate ensembles, an analyst (and xlsx model), a clean-context red team, then the writer and the grader. Campaign adds a stratified sample audit and three adjudicators on contested claims.
 
 ## References
 - `references/evidence.md`: every file contract and field.

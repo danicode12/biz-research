@@ -16,6 +16,8 @@ ITEM = re.compile(r"^\s*-\s*(?:\[[ xX]\]\s*)?(K\d{2,3})\s*((?:\[[MD]\]\s*)*)(.+?
 TIER = re.compile(r"\*\*Tier:\*\*\s*(Quick|Deep|Campaign)\b", re.I)
 WAVE_CAP = re.compile(r"\bwave cap[\s:—–-]*(\d+)", re.I)
 USAGE = re.compile(r"\busage per job\s*(\d+(?:\.\d+)?)\s*%", re.I)
+CARRY = re.compile(r"\*\*Carry:\*\*\s*([A-Za-z0-9._-]+)")
+GAP_CAP = re.compile(r"\bgap cap[\s:—–-]*(\d+)", re.I)
 
 
 def new_run(slug, root="research", day=None):
@@ -86,11 +88,14 @@ def parse_checklist(plan_text):
 
 def parse_plan(plan_text):
     """The engine parameters from PLAN.md: tier, wave cap (the tier's default cap when none is set), usage per job
-    (% of the 5-hour window)."""
+    (% of the 5-hour window), carry (the source run folder of an analysis campaign, else None) and gap cap (the most
+    collect jobs a campaign may add, default 40)."""
     t, c, u = TIER.search(plan_text), WAVE_CAP.search(plan_text), USAGE.search(plan_text)
+    k, g = CARRY.search(plan_text), GAP_CAP.search(plan_text)
     tier = t.group(1).lower() if t else "quick"
     return {"tier": tier, "wave_cap": (int(c.group(1)) if c else 0) or DEFAULT_WAVE_CAP.get(tier),
-            "usage_per_job": float(u.group(1)) if u else None}
+            "usage_per_job": float(u.group(1)) if u else None,
+            "carry": k.group(1) if k else None, "gap_cap": int(g.group(1)) if g else 40}
 
 
 def write_checklist(run):

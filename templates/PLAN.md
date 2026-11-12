@@ -4,6 +4,7 @@
 
 **Question type and playbooks:** market-trend | growth | general (+ geo-pr when Puerto Rico is involved)
 **Tier:** Quick · **Estimated agents:** N researchers + N verifiers + writer + grader (Deep and Campaign: references/sizing.md "Agent estimate") · **Firecrawl credit budget:** 100
+<!-- Analysis campaign only: **Carry:** <source run folder> · and "gap cap 40" on the Engine line (references/analysis-campaign.md). -->
 **Engine (Deep and Campaign only):** wave cap — (gap-finder rounds; leave blank for the tier default: Deep 8, Campaign 30; to set one, put the number of rounds right after the words) · usage per job 1.0% (the estimate of 5-hour usage per agent; measured waves replace it)
 <!-- Default cap if you don't set one: Deep 8, Campaign 30 gap-finder rounds. -->
 **Geography and universe for every headline number:** <one geography, e.g. San Juan metro (the 7 core municipios)> · <customer universe and product scope, e.g. commercial accounts including condominium associations, termite work> (data for another area or universe is converted with a stated factor, never relabelled)
