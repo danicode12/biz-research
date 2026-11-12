@@ -26,9 +26,9 @@ def _kw(words):
 
 
 def _usable_evidence(run):
-    led = load_ledger(run)
+    led, memo = load_ledger(run), {}
     return [r for rid, r in led.items()
-            if r.get("state") == "found" and r.get("type") != "INFERENCE" and not unusable(led, rid)]
+            if r.get("state") == "found" and r.get("type") != "INFERENCE" and not unusable(led, rid, memo=memo)]
 
 
 def _job_keys(run):

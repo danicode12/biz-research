@@ -2,6 +2,7 @@ import csv
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -271,3 +272,48 @@ class ResolveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _led(*rows):
+    return {r["id"]: {"quote_ok": "True", "state": "found", **r} for r in rows}
+
+
+class UnusableGraphTest(unittest.TestCase):
+    def test_a_cycle_of_calcs_is_unusable_both_ways(self):
+        led = _led({"id": "calc-001", "inputs": "calc-002"}, {"id": "calc-002", "inputs": "calc-001"})
+        self.assertEqual([resolve.unusable(led, i) for i in led], [True, True])
+
+    def test_a_diamond_is_unusable_only_through_a_bad_base(self):
+        rows = [{"id": "calc-001", "inputs": "c01-001"}, {"id": "calc-002", "inputs": "c01-001"},
+                {"id": "calc-003", "inputs": "calc-001,calc-002"}]
+        ok = _led({"id": "c01-001"}, *rows)
+        self.assertEqual([resolve.unusable(ok, i) for i in ok], [False] * 4)
+        bad = _led({"id": "c01-001", "verification": "contradicted"}, *rows)
+        self.assertEqual([resolve.unusable(bad, i) for i in bad], [True] * 4)
+
+    def test_a_found_nothing_input_breaks_the_calc_not_itself(self):
+        led = _led({"id": "c01-001", "state": "not_found"}, {"id": "calc-001", "inputs": "c01-001"})
+        self.assertEqual((resolve.unusable(led, "c01-001"), resolve.unusable(led, "calc-001")), (False, True))
+
+    def test_shared_memo_never_changes_an_answer(self):
+        led = _led({"id": "c01-001", "state": "blocked"}, {"id": "calc-001", "inputs": "calc-002"},
+                   {"id": "calc-002", "inputs": "calc-001"}, {"id": "calc-003", "inputs": "c01-001"},
+                   {"id": "c01-002"}, {"id": "calc-004", "inputs": "c01-002"})
+        memo = {}
+        self.assertEqual([resolve.unusable(led, i, memo=memo) for i in led],
+                         [resolve.unusable(led, i) for i in led])
+
+    def test_layered_calcs_are_linear_not_exponential(self):
+        # 40 layers x 2 rows, each resting on both rows of the layer below: 2^40 paths for a per-path walk
+        rows = [{"id": "c01-001"}, {"id": "c01-002"}]
+        for n in range(1, 41):
+            prev = [r["id"] for r in rows[-2:]]
+            rows += [{"id": f"calc-{2 * n - 1:03d}", "inputs": ",".join(prev)},
+                     {"id": f"calc-{2 * n:03d}", "inputs": ",".join(prev)}]
+        led = _led(*rows)
+        t = time.perf_counter()
+        self.assertFalse(resolve.unusable(led, rows[-1]["id"]))
+        self.assertLess(time.perf_counter() - t, 1.0)
+        t, memo = time.perf_counter(), {}
+        self.assertFalse(any(resolve.unusable(led, i, memo=memo) for i in led))
+        self.assertLess(time.perf_counter() - t, 1.0)

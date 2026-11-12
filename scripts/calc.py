@@ -85,7 +85,8 @@ def _record(run, inputs, value, method, claim, unit):
 
 
 def _usable(run, inputs):
-    bad = [i for i in inputs if unusable(load_ledger(run), i)]
+    led, memo = load_ledger(run), {}
+    bad = [i for i in inputs if unusable(led, i, memo=memo)]
     if bad:
         raise ValueError(f"inputs {bad} are unusable (rejected by merge or refuted by a verifier)")
 

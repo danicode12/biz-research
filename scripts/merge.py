@@ -294,9 +294,9 @@ def merge(run):
 def usable_facts(run):
     """ledger.csv's usable external FACT rows as `id item claim value unit` lines: what an estimator may build on
     (read-only). Internal rows stay out: the estimator has web tools."""
-    led = load_ledger(run_dir(run))
+    led, memo = load_ledger(run_dir(run)), {}
     return ["\t".join(r.get(k) or "" for k in ("id", "item", "claim", "value", "unit")) for rid, r in led.items()
-            if r.get("type") == "FACT" and r.get("quote_ok") == "True" and not unusable(led, rid)
+            if r.get("type") == "FACT" and r.get("quote_ok") == "True" and not unusable(led, rid, memo=memo)
             and not is_internal(r.get("url"))]
 
 

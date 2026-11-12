@@ -57,7 +57,7 @@ def check_spec(run, spec):
                 names[n] = sec
     if not spec.get("outputs"):
         p.append("a model needs at least one output")
-    ledger = load_ledger(run)
+    ledger, memo = load_ledger(run), {}
     for e in spec.get("inputs") or []:
         n, rid, v = e.get("name"), e.get("id"), e.get("value")
         if not finite(v):
@@ -67,7 +67,7 @@ def check_spec(run, spec):
                 p.append(f"input {n}: id must be a string")
             elif rid not in ledger:
                 p.append(f"input {n}: {rid} is not in ledger.csv")
-            elif unusable(ledger, rid):
+            elif unusable(ledger, rid, memo=memo):
                 p.append(f"input {n}: {rid} is unusable (rejected by merge or refuted by a verifier)")
             else:
                 try:

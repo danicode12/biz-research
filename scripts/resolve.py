@@ -120,19 +120,44 @@ def load_ledger(run):
         return {r["id"]: r for r in csv.DictReader(f)}
 
 
-def unusable(ledger, rid, seen=()):
+def _flagged(r):
+    return r.get("quote_ok") == "False" or r.get("verification") in ("unsupported", "contradicted")
+
+
+def _inputs_unusable(ledger, rid, r, memo):
+    memo[rid] = True  # in progress: reaching this row again is a cycle
+    return any(_as_input(ledger, i.strip(), memo) for i in (r.get("inputs") or "").split(",") if i.strip())
+
+
+def _as_input(ledger, rid, memo):
+    """rid's verdict as a calc input, cached in memo. Path-independent: a row on a cycle is unusable however it is reached."""
+    if rid not in memo:
+        r = ledger.get(rid)
+        memo[rid] = (False if r is None else _flagged(r) or r.get("state") in ("not_found", "blocked", "error")
+                     or _inputs_unusable(ledger, rid, r, memo))
+    return memo[rid]
+
+
+def unusable(ledger, rid, seen=(), memo=None):
     """Merge rejected the row, a verifier refuted it, or (calc rows) one of its inputs is unusable: an input that found
-    nothing (not_found, blocked, error), or a cycle back to a row already on the path."""
-    if rid in seen:  # a row that rests on itself rests on nothing
-        return True
+    nothing (not_found, blocked, error), or any cycle among its inputs. A missing row is not unusable. Linear in the
+    rows reachable: each row's input-level verdict is cached in memo (a dict; pass one across a loop over a ledger,
+    it is only valid for that unchanged ledger). seen: rows already on the path, treated as in progress (a cycle)."""
+    memo = {} if memo is None else memo
+    if seen:  # called as an input, below the rows in seen
+        return _as_input(ledger, rid, {**memo, **dict.fromkeys(seen, True)})
     r = ledger.get(rid)
     if r is None:
         return False
-    if r.get("quote_ok") == "False" or r.get("verification") in ("unsupported", "contradicted"):
+    if _flagged(r):
         return True
-    if seen and r.get("state") in ("not_found", "blocked", "error"):  # a calc input must be found evidence
-        return True
-    return any(unusable(ledger, i.strip(), (*seen, rid)) for i in (r.get("inputs") or "").split(",") if i.strip())
+    had = memo.get(rid)
+    res = _inputs_unusable(ledger, rid, r, memo)
+    if had is None:
+        del memo[rid]
+    else:
+        memo[rid] = had
+    return res
 
 
 def units(text):
@@ -243,7 +268,7 @@ def _stat_row(key, value):
 def unused_checks(run, ledger, cited):
     """Red-team check jobs (key "redteam:...") that found usable rows, none of which the deliverable cites: the
     check tested the conclusion, so the memo must use it or say why not, citing a row."""
-    out = []
+    out, memo = [], {}
     for spec_file in sorted((run / "jobs").glob("*.json")) if (run / "jobs").is_dir() else []:
         j = spec_file.stem
         try:
@@ -253,7 +278,7 @@ def unused_checks(run, ledger, cited):
         if "." in j or not isinstance(spec, dict) or not str(spec.get("key") or "").startswith("redteam:"):
             continue
         rows = [i for i, r in ledger.items() if i.startswith(f"{j}-") and r.get("state") == "found"
-                and not unusable(ledger, i)]
+                and not unusable(ledger, i, memo=memo)]
         if rows and not set(rows) & cited:
             out.append({"job": j, "question": str(spec.get("question") or "")[:120], "usable_rows": len(rows)})
     return out
@@ -271,7 +296,7 @@ def resolve(run, deliverable, checks=True, brief=False):
               "not_in_memo": []}
     text, missing = expand_footnotes(Path(deliverable).read_text(encoding="utf-8"))
     report["dangling"] += missing
-    cited_ids = set()
+    cited_ids, memo = set(), {}
     for para in units(text):
         report["judgments"] += [{"number": m.group(1), "text": _line(para, m.start())} for m in JUDGMENT.finditer(para)]
         para = JUDGMENT.sub(" ", para)
@@ -283,7 +308,7 @@ def resolve(run, deliverable, checks=True, brief=False):
         cited_ids.update(ids)
         report["dangling"] += [t for t in toks if t not in ledger or not ID.match(t)]
         report["dangling"] += [f"run:{k}" for k in keys if k not in stats] + (["brief"] if said and not owner else [])
-        report["unusable"] += [i for i in ids if unusable(ledger, i)]
+        report["unusable"] += [i for i in ids if unusable(ledger, i, memo=memo)]
         clean = DATES.sub(" ", BANDS.sub(" ", BRACKETS.sub(" ", para)))
         for pat in STRIP:
             clean = pat.sub(" ", clean)

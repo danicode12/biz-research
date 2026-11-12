@@ -63,12 +63,12 @@ def _contrary(rows):
     return uniq[:CONTRARY_CAP]
 
 
-def rows_for(run, leaf_id, led=None, tg=None):
+def rows_for(run, leaf_id, led=None, tg=None, memo=None):
     run = run_dir(run)
     want = _leaf(run, leaf_id).get("tags") or {}
     led = load_ledger(run) if led is None else led
     tg = tags.load_tags(run) if tg is None else tg
-    ok = {rid: r for rid, r in led.items() if r.get("state") == "found" and not unusable(led, rid)}
+    ok = {rid: r for rid, r in led.items() if r.get("state") == "found" and not unusable(led, rid, memo=memo)}
     matched = [r for rid, r in ok.items() if r.get("type") != "INFERENCE" and _match(tg.get(rid, {}), want)]
     contrary = set(_contrary(matched))
     internal = [r for r in matched if _internal(r)]
@@ -85,8 +85,8 @@ def _path(run, leaf_id):
     return run_dir(run) / "analysis" / "packs" / f"{leaf_id}.jsonl"
 
 
-def build(run, leaf_id, led=None, tg=None):
-    lines = rows_for(run, leaf_id, led, tg)
+def build(run, leaf_id, led=None, tg=None, memo=None):
+    lines = rows_for(run, leaf_id, led, tg, memo)
     p = _path(run, leaf_id)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in lines), encoding="utf-8")
@@ -97,7 +97,8 @@ def build(run, leaf_id, led=None, tg=None):
 def build_all(run):
     run = run_dir(run)
     led, tg = load_ledger(run), tags.load_tags(run)
-    return [build(run, l["id"], led, tg) for l in tags.tree(run).get("leaves") or []]
+    memo = {}  # one unusable() cache for every leaf: the ledger does not change here
+    return [build(run, l["id"], led, tg, memo) for l in tags.tree(run).get("leaves") or []]
 
 
 def _sig(r):
@@ -107,13 +108,13 @@ def _sig(r):
 def affected(run):
     run = run_dir(run)
     led, tg = load_ledger(run), tags.load_tags(run)
-    out = []
+    out, memo = [], {}
     for l in tags.tree(run).get("leaves") or []:
         p = _path(run, l["id"])
         # id + contrary + tags, not credibility/verification: those churn on every verify wave (it would rerun nearly every
         # leaf), rows that become unusable already leave the pack, and ledger values never change in place.
         saved = {_sig(r) for r in read_jsonl(p)} if p.exists() else None
-        if saved != {_sig(r) for r in rows_for(run, l["id"], led, tg)}:
+        if saved != {_sig(r) for r in rows_for(run, l["id"], led, tg, memo)}:
             out.append(l["id"])
     return out
 
