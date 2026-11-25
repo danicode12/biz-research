@@ -50,7 +50,9 @@ class ReconcileM1Test(unittest.TestCase):
         self.bridge, _ = calc.calc(self.run, ["c01-001"], "a/1000", "PR pest control receipts 2022 in USD million",
                                    unit="USD million")
         merge.merge(self.run)
-        self.a01 = fx.seed_a01(self.run, "# Analysis\nThe PR market is about 60 million a year [c06-001].\n")
+        # the cap is the bridge's own value: 33.615 million = the Census row (33,615 thousand) / 1000
+        self.assertAlmostEqual(dio.value(dio.ledger(self.run), self.bridge), 33.615)
+        fx.seed_a01(self.run, "# Analysis\nThe PR market is about 60 million a year [c06-001].\n")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -81,7 +83,14 @@ class ReconcileM1Test(unittest.TestCase):
         _, ok, why = fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam", "flags": "local"},
                                lambda j: {f"analysis/{j}.md": "## Where local and web evidence disagree\n- c06-001 only\n",
                                           f"depth/answers/{j}.json": {"answers": ans}})
+        self.assertFalse(ok)
         self.assertIn("missing c01-001", why)
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:1",
+                                                     "flags": "local"},
+                               lambda j: {f"analysis/{j}.md": "## Where local and web evidence disagree\n- c01-001 only\n",
+                                          f"depth/answers/{j}.json": {"answers": ans}})
+        self.assertFalse(ok)
+        self.assertIn("missing c06-001", why)
         _, ok, why = fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:2",
                                                      "flags": "local"},
                                lambda j: {f"analysis/{j}.md": "## Where local and web evidence disagree\n"
@@ -94,21 +103,48 @@ class ReconcileM1Test(unittest.TestCase):
         notes = [p["note"] for p in depth_memo.memo_problems(self.run, memo)]
         self.assertTrue(any("losing row c06-001 without its pair c01-001" in n for n in notes))
         self.assertTrue(any("above cap CAP1" in n for n in notes))
-        _, ok, why = fx.finish(self.run, "grade", {"deliverable": "deliverables/memo.md", "key": "grade:1"},
-                               lambda j: {f"verification/{j}.grade.json": {"pass": True, "resolve_clean": True,
-                                          "items": [{"id": i["id"], "pass": True} for i in json.loads(
-                                              (self.run / "checklist.json").read_text())],
-                                          "failures": [], "judgments": []}})
+        # the memo has three problems: the unsettled stage (unfixable: the fixture never consumes it) and the two
+        # reconcile ones (writing: the losing row without its pair, the row above the cap)
+        probs = depth_memo.memo_problems(self.run, memo)
+        self.assertEqual(sorted(p["kind"] for p in probs), ["unfixable", "writing", "writing"])
+        self.assertIn("depth stage not settled", [p for p in probs if p["kind"] == "unfixable"][0]["note"])
+
+        def grade(n, fails):
+            _, ok, why = fx.finish(
+                self.run, "grade", {"deliverable": "deliverables/memo.md", "key": f"grade:{n}"},
+                lambda j: {f"verification/{j}.grade.json": {
+                    "pass": not fails, "resolve_clean": True,
+                    "items": [{"id": i["id"], "pass": True} for i in json.loads((self.run / "checklist.json").read_text())],
+                    "failures": fails, "judgments": []}})
+            return ok, why
+        fail = lambda kind: {"item": "depth", "kind": kind, "severity": "critical", "note": "stub"}  # noqa: E731
+        # a clean grade is refused, and the refusal names the reconcile notes, not only the unsettled stage
+        ok, why = grade(1, [])
         self.assertFalse(ok)
         self.assertIn("critical failure with item depth", why)
+        self.assertIn("losing row c06-001", why)
+        self.assertIn("above cap CAP1", why)
+        # recording only the unfixable failure leaves the two writing problems unrecorded
+        ok, why = grade(2, [fail("unfixable")])
+        self.assertFalse(ok)
+        self.assertIn("depth failures need kind writing: 2 problems, 0 recorded", why)
+        # one writing failure is still short by one
+        ok, why = grade(3, [fail("unfixable"), fail("writing")])
+        self.assertFalse(ok)
+        self.assertIn("depth failures need kind writing: 2 problems, 1 recorded", why)
+        # all three recorded (1 unfixable, 2 writing): accepted
+        ok, why = grade(4, [fail("unfixable"), fail("writing"), fail("writing")])
+        self.assertTrue(ok, why)
+        # a memo that cites the Census row, the bridge and the loser together clears both writing problems; only the
+        # unfixable one (the stage is never settled in this fixture) remains
         fx.write(self.run, "deliverables/memo.md", "# Memo\n\n## Answer\nCensus puts 2022 receipts at 33.615 million "
                  f"[c01-001, {self.bridge}]; an estimate of 60 million [c06-001] is above that total.\n")
-        self.assertEqual([p for p in depth_memo.memo_problems(self.run, memo) if "c06-001" in p["note"]], [])
+        self.assertEqual([p["kind"] for p in depth_memo.memo_problems(self.run, memo)], ["unfixable"])
 
     def test_a_failed_reconcile_gives_not_run_and_the_stage_continues(self):
         (r,) = [jobs.new_job(self.run, "analyze", json.loads(x))
                 for x in Path(depth.specs(self.run, "reconcile")["file"]).read_text().splitlines()]
-        for n in range(3):  # three rejected results: the job fails
+        for _ in range(3):  # three rejected results: the job fails
             fx.write(self.run, f"jobs/{r}.result.json", {"status": "complete", "outputs": []})
             jobs.validate(self.run, r)
         self.assertTrue(jobs.is_failed(self.run, r))
