@@ -179,3 +179,219 @@ def check_thesis(run, job, res):
 
 CHECKS.update({("judge", "consensus"): check_consensus, ("strategist", "thesis"): check_thesis,
                ("strategist", "inherited"): check_thesis})
+
+
+# --- analyst modes: reconcile, extract, calc, deepen-rows, chain, rederive; the discovery long list -------------------
+ASSUMPTION_STATUS = ("supported", "refuted", "untested")
+RULES = ("owner", "market", "unresolved")
+
+
+def check_reconcile(run, job, res):
+    """§4 Reconcile: pairs of local and web rows on one quantity, the losing rows, caps with bridges, claims-check."""
+    rec = dio.load_dict(dio.ddir(run) / "reconcile.json")
+    md = dio.ddir(run) / "reconcile.md"
+    if rec.get("status") != "complete" or not md.exists():
+        return 'write depth/reconcile.md and depth/reconcile.json with "status": "complete"'
+    led = dio.ledger(run)
+    pairs = rec.get("pairs")
+    if not isinstance(pairs, list):
+        return "pairs must be a list (empty when local and web rows never disagree)"
+    for p in pairs:
+        if not (isinstance(p, dict) and dio.filled(p.get("id")) and dio.filled(p.get("quantity"))
+                and p.get("rule") in RULES and p.get("winner") in led and p.get("loser") in led):
+            return f"each pair needs id, quantity, rule ({'|'.join(RULES)}), and winner and loser rows in the ledger"
+        if p["rule"] == "unresolved" and not dio.filled(p.get("settle")):
+            return f"pair {p['id']} is unresolved: say what would settle it (settle)"
+        if p["rule"] != "unresolved" and not dio.filled(p.get("why")):
+            return f"pair {p['id']}: say why the winner wins (why)"
+    want = sorted({p["loser"] for p in pairs if p["rule"] != "unresolved"})
+    if sorted(rec.get("losing") or []) != want:
+        return f"losing must list exactly the resolved pairs' losers: {want}"
+    for c in rec.get("caps") or []:
+        if not (isinstance(c, dict) and dio.filled(c.get("id")) and dio.num(c.get("cap")) and c.get("row") in led
+                and isinstance(c.get("applies_to"), list)):
+            return "each cap needs id, a numeric cap, its row and applies_to (the rows it caps)"
+    for c in rec.get("claims_check") or []:
+        if not (isinstance(c, dict) and c.get("row") in led and c.get("verdict") in ("supported", "refuted", "unclear")):
+            return "each claims_check entry needs a ledger row and a verdict (supported|refuted|unclear)"
+    text = md.read_text(encoding="utf-8")
+    miss = [i for p in pairs for i in (p["winner"], p["loser"]) if i not in text]
+    if miss:
+        return f"reconcile.md must name both rows of every pair: missing {', '.join(miss[:4])}"
+    return ""
+
+
+def check_extract(run, job, res):
+    ex = dio.load_dict(dio.ddir(run) / "extract.json")
+    urls, claims = ex.get("urls"), ex.get("claims")
+    if not (isinstance(urls, list) and isinstance(claims, list)):
+        return 'write depth/extract.json: {"urls": [{"url", "why"}], "claims": [{"claim", "source"}]}'
+    if any(not (isinstance(u, dict) and str(u.get("url") or "").startswith(("http://", "https://"))) for u in urls):
+        return "each urls entry needs an http(s) url"
+    if any(not (isinstance(c, dict) and dio.filled(c.get("claim")) and dio.filled(c.get("source"))) for c in claims):
+        return "each claims entry needs the claim and its source (the manifest item)"
+    return ""
+
+
+def check_calc(run, job, res):
+    """R1.7: each card's value on its own universe, gated EV (decision), venture arithmetic (discovery), milestone
+    arithmetic (discovery, fundraising); burn and ramp are judgment inputs with ranges."""
+    cl = dio.load_dict(dio.ddir(run) / "calc.json").get("cards")
+    if not isinstance(cl, dict):
+        return 'write depth/calc.json: {"cards": {"<card>": {"value": "calc-...", ...}}}'
+    led = dio.ledger(run)
+    cards = [c for c, x in dio.live_cards(run).items() if x.get("origin") != "implied"]
+    missing = sorted(set(cards) - set(cl))
+    if missing:
+        return f"calc.json has no entry for {', '.join(missing)}"
+    qt = dio.question_types(run)
+    need = (["value"] + (["ev"] if "decision" in qt else []) + (["venture"] if "discovery" in qt else [])
+            + (["milestones"] if {"discovery", "fundraising"} & set(qt) else []))
+    for cid in cards:
+        e = cl[cid] if isinstance(cl[cid], dict) else {}
+        bad = [k for k in need if not (isinstance(e.get(k), str) and e[k].startswith("calc-") and dio.usable(led, e[k]))]
+        if bad:
+            return f"{cid}: {', '.join(bad)} must be usable calc rows (calc.py or model.xlsx)"
+        for ji in e.get("judgment_inputs") or []:
+            if not (isinstance(ji, dict) and dio.filled(ji.get("name")) and ji.get("label") == "judgment"
+                    and dio.num(ji.get("low")) and dio.num(ji.get("high")) and ji["low"] < ji["high"]):
+                return f"{cid}: each judgment input (burn, ramp) needs name, low < high and label judgment"
+    return ""
+
+
+def check_deepen(run, job, res):
+    """R1.10: five ranked cross-row implications from the rows alone; at most three implied cards."""
+    jid = job["id"]
+    d = dio.load_dict(dio.ddir(run) / "deepen-rows.json")
+    imps = d.get("implications")
+    if d.get("origin") != "deepen:rows" or not (isinstance(imps, list) and len(imps) == 5):
+        return 'write depth/deepen-rows.json: {"origin": "deepen:rows", "implications": [5, ranked], "implied": [...]}'
+    led = dio.ledger(run)
+    for i in imps:
+        if not (isinstance(i, dict) and dio.filled(i.get("id")) and dio.filled(i.get("claim"))
+                and dio.filled(i.get("decision_effect")) and isinstance(i.get("rows"), list) and len(i["rows"]) >= 2
+                and all(dio.usable(led, r) for r in i["rows"])):
+            return "each implication needs id, claim, decision_effect and at least two usable rows (it is cross-row)"
+    implied = d.get("implied")
+    if not (isinstance(implied, list) and len(implied) <= 3):
+        return "implied lists at most 3 implied cards"
+    for n, cid in enumerate(implied, 1):
+        if cid != f"{jid}-i{n}":
+            return f"implied card IDs are {jid}-i1, {jid}-i2, ... in order"
+        card = _card(run, cid)
+        if card is None:
+            return f"depth/cards/{cid}.json is missing"
+        if why := thesis_problem(run, cid, card, "implied", led, blind=True):
+            return f"{cid}: {why}"
+    return ""
+
+
+def check_chain(run, job, res):
+    """R1.11: the chains of the two selected cards and the consensus control, with weakest joints and assumption
+    sections; delta.json lists each non-consensus claim absent from the developed consensus chain."""
+    sel = dio.load_dict(dio.ddir(run) / "selection.json")
+    if not sel:
+        return "no depth/selection.json yet: the chain runs after the selection"
+    ch = dio.load_dict(dio.ddir(run) / "chain.json")
+    led = dio.ledger(run)
+    cards = dio.live_cards(run)
+    want = {c for c in (sel.get("top"), sel.get("slot"), sel.get("consensus")) if c}
+    got = ch.get("cards") if isinstance(ch.get("cards"), dict) else None
+    if got is None or set(got) != want:
+        return f"chain.json covers exactly the selected cards and the consensus control: {', '.join(sorted(want))}"
+    if ch.get("consensus") != sel.get("consensus"):
+        return f'chain.json needs "consensus": "{sel.get("consensus")}"'
+    for cid, c in got.items():
+        if not isinstance(c, dict) or c.get("origin") != (cards.get(cid) or {}).get("origin"):
+            return f"{cid}: origin must be its card's origin"
+        if why := _steps_problem(c.get("chain"), f"{cid} chain"):
+            return why
+        if not (isinstance(c.get("weakest"), list) and len(c["weakest"]) == 2 and all(dio.filled(w) for w in c["weakest"])):
+            return f"{cid}: weakest names its two weakest joints"
+        if not isinstance(c.get("assumptions"), list):
+            return f"{cid}: assumptions must be a list (each supplied assumption)"
+        for a in c["assumptions"]:
+            if not (isinstance(a, dict) and dio.filled(a.get("id")) and dio.filled(a.get("text"))
+                    and dio.filled(a.get("falsifier")) and a.get("status") in ASSUMPTION_STATUS
+                    and isinstance(a.get("load_bearing"), bool) and isinstance(a.get("regulatory"), bool)):
+                return (f"{cid}: each assumption needs id, text, falsifier, status ({'|'.join(ASSUMPTION_STATUS)}), "
+                        "load_bearing and regulatory (true|false)")
+            if a["status"] != "untested" and not any(dio.usable(led, r) for r in a.get("rows") or []):
+                return f"{cid} assumption {a['id']}: a tested assumption cites its rows"
+    hd = ch.get("headline")
+    if not (isinstance(hd, dict) and hd.get("card") in got and dio.num(hd.get("probability"))
+            and 0 <= hd["probability"] <= 100):
+        return 'chain.json needs "headline": {"card", "probability": 0-100} for the leading card'
+    deltas = dio.load_dict(dio.ddir(run) / "delta.json").get("deltas")
+    if not isinstance(deltas, list):
+        return 'write depth/delta.json: {"deltas": [...]} (empty when no chain departs from the consensus chain)'
+    imps = {i.get("id") for i in dio.load_dict(dio.ddir(run) / "deepen-rows.json").get("implications") or []
+            if isinstance(i, dict)}
+    seen = set()
+    for d in deltas:
+        if not (isinstance(d, dict) and re.fullmatch(r"d\d+", str(d.get("id") or "")) and d["id"] not in seen):
+            return "each delta needs a unique id d1, d2, ..."
+        seen.add(d["id"])
+        if d.get("card") not in got or d["card"] == sel.get("consensus"):
+            return f"{d['id']}: card must be a selected non-consensus card"
+        src = d.get("source") if isinstance(d.get("source"), dict) else {}
+        origin = ("implied" if (cards.get(src.get("implied")) or {}).get("origin") == "implied"
+                  else "deepen:rows" if src.get("implication") in imps else got[d["card"]].get("origin"))
+        if d.get("origin") != origin:
+            return f"{d['id']}: origin must be {origin}"
+        if not (dio.filled(d.get("claim")) and dio.filled(d.get("question"))):
+            return f"{d['id']}: needs the claim and the question it answers (the predict samples get only the question)"
+        pr = d.get("premise_rows")
+        if not (isinstance(pr, list) and pr and all(dio.usable(led, r) for r in pr)):
+            return f"{d['id']}: premise_rows must be usable ledger rows"
+        if calcs := [r for r in pr if led[r].get("type") == "INFERENCE"]:
+            return (f"{d['id']}: premise rows are evidence rows: for {', '.join(calcs)} cite its input rows (a calc row is "
+                    "never verified, so gate condition (e) could never hold)")
+        e = d.get("effect")
+        if not (isinstance(e, dict) and e.get("kind") in ("flip", "bar", "number")):
+            return f"{d['id']}: effect.kind is flip, bar or number"
+        if e["kind"] == "number" and not dio.num(e.get("change")):
+            return f"{d['id']}: a number effect gives change (the fraction a key number moves)"
+        if e["kind"] == "bar" and not dio.filled(e.get("bar")):
+            return f"{d['id']}: a bar effect names the bar or gate"
+    return ""
+
+
+def check_rederive(run, job, res):
+    """R2 re-deriver, two phases: its own recommendation first, then the re-proofs of the chains' bare statements."""
+    jid = job["id"]
+    d = dio.ddir(run) / "rederive"
+    p1, p2 = d / f"{jid}.phase1.json", d / f"{jid}.json"
+    a, b = dio.load_dict(p1), dio.load_dict(p2)
+    if not a or not b:
+        return f"write depth/rederive/{jid}.phase1.json first, then depth/rederive/{jid}.json"
+    if p1.stat().st_mtime_ns > p2.stat().st_mtime_ns:
+        return "phase 1 (your own recommendation) must be written before phase 2 (the re-proofs)"
+    if not (dio.filled(a.get("recommendation")) and dio.num(a.get("probability")) and 0 <= a["probability"] <= 100
+            and (a.get("card") is None or a.get("card") in dio.live_cards(run))):
+        return "phase 1 needs recommendation, card (a card ID or null) and probability (0-100)"
+    bare = dio.load_dict(dio.ddir(run) / "chain-bare.json").get("statements") or []
+    want = {s["id"] for s in bare if isinstance(s, dict) and isinstance(s.get("id"), str)}
+    got = {r.get("id"): r for r in b.get("reproofs") or [] if isinstance(r, dict)}
+    if want - set(got):
+        return f"re-prove every statement in depth/chain-bare.json: missing {', '.join(sorted(want - set(got))[:5])}"
+    if any(not isinstance(r.get("proved"), bool) or not dio.filled(r.get("why")) for r in got.values()):
+        return "each re-proof needs proved (true|false) and why"
+    return ""
+
+
+def longlist_hook(run, job, res):
+    """R1.1: a discovery run's first analysis (key 'analyze') writes the 20-30 pair long list."""
+    if not (job["type"] == "analyze" and job.get("key") == "analyze" and dio.depth_on(run) and dio.is_discovery(run)):
+        return ""
+    pairs = dio.load_dict(dio.ddir(run) / "longlist.json").get("pairs")
+    if not (isinstance(pairs, list) and 20 <= len(pairs) <= 30 and all(
+            isinstance(p, dict) and dio.filled(p.get("capability")) and dio.filled(p.get("workflow")) for p in pairs)):
+        return 'a discovery a01 writes depth/longlist.json: {"pairs": [{"capability", "workflow", "rows"}]} (20-30)'
+    return ""
+
+
+CHECKS.update({("analyze", "reconcile"): check_reconcile, ("analyze", "extract"): check_extract,
+               ("analyze", "calc"): check_calc, ("analyze", "deepen-rows"): check_deepen,
+               ("analyze", "chain"): check_chain, ("analyze", "rederive"): check_rederive})
+HOOKS.append(longlist_hook)

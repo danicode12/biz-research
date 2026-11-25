@@ -1,0 +1,177 @@
+"""Analyst depth modes (D4 calc, D6): reconcile, extract, calc, the discovery long list, deepen:rows, chain and the
+two-phase re-deriver validate, and refuse what the blueprint forbids (T8, T11)."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import depth_fixture as fx
+import depth_io as dio
+
+
+def reconcile_files(**over):
+    rec = {"status": "complete",
+           "pairs": [{"id": "P1", "quantity": "commercial termite work 2025", "rule": "market", "winner": "c02-002",
+                      "loser": "c01-001", "why": "newer, independent survey"}],
+           "losing": ["c01-001"],
+           "caps": [{"id": "CAP1", "quantity": "commercial work", "cap": 3.0, "unit": "USD million", "row": "c02-002",
+                     "applies_to": ["c01-001"], "bridge": "calc-002"}],
+           "claims_check": [{"row": "c02-004", "verdict": "unclear", "rows": []}]}
+    rec.update(over)
+    return {"depth/reconcile.json": rec, "depth/reconcile.md": "# Reconcile\nc02-002 wins over c01-001.\n"}
+
+
+class ReconcileExtractCalcTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def reconcile(self, key="analyze:reconcile", files=None):
+        return fx.finish(self.run, "analyze", {"mode": "reconcile", "key": key}, files or reconcile_files())
+
+    def test_reconcile_validates(self):  # T8
+        _, ok, why = self.reconcile()
+        self.assertTrue(ok, why)
+
+    def test_reconcile_refusals(self):
+        _, ok, why = self.reconcile("r2", reconcile_files(losing=[]))
+        self.assertIn("losing must list exactly the resolved pairs' losers: ['c01-001']", why)
+        bad = reconcile_files(pairs=[{"id": "P1", "quantity": "q", "rule": "unresolved", "winner": "c02-002",
+                                      "loser": "c01-001"}], losing=[])
+        _, ok, why = self.reconcile("r3", bad)
+        self.assertIn("unresolved: say what would settle it", why)
+        files = reconcile_files()
+        files["depth/reconcile.md"] = "no ids here"
+        _, ok, why = self.reconcile("r4", files)
+        self.assertIn("reconcile.md must name both rows of every pair", why)
+
+    def test_extract(self):
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "extract", "key": "depth:extract"},
+                               {"depth/extract.json": {"urls": [{"url": "https://a.example/x", "why": "w"}],
+                                                       "claims": [{"claim": "c", "source": "notes"}]}})
+        self.assertTrue(ok, why)
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "extract", "key": "e2"},
+                               {"depth/extract.json": {"urls": [{"url": "ftp://x"}], "claims": []}})
+        self.assertIn("http(s) url", why)
+
+    def test_calc_covers_every_card_with_calc_rows(self):
+        cons, (th,) = fx.seed_cards(self.run)
+        entry = {"value": "calc-001", "ev": "calc-002",
+                 "judgment_inputs": [{"name": "ramp", "low": 6, "high": 18, "label": "judgment"}]}
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "calc", "key": "depth:calc"},
+                               {"depth/calc.json": {"cards": {cons: entry}}})
+        self.assertIn(f"no entry for {th}", why)
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "calc", "key": "c2"},
+                               {"depth/calc.json": {"cards": {cons: entry, th: {**entry, "ev": "c01-001"}}}})
+        self.assertIn("ev must be usable calc rows", why)
+        bad = {**entry, "judgment_inputs": [{"name": "burn", "low": 9, "high": 3, "label": "judgment"}]}
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "calc", "key": "c3"},
+                               {"depth/calc.json": {"cards": {cons: entry, th: bad}}})
+        self.assertIn("low < high", why)
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "calc", "key": "c4"},
+                               {"depth/calc.json": {"cards": {cons: entry, th: entry}}})
+        self.assertTrue(ok, why)
+
+
+class LongListTest(unittest.TestCase):
+    def test_a_discovery_a01_writes_20_to_30_pairs(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d, qtypes=("discovery",))
+            pairs = [{"capability": f"cap {n}", "workflow": f"workflow {n}", "rows": []} for n in range(19)]
+            _, ok, why = fx.finish(run, "analyze", {"key": "analyze", "xlsx": False},
+                                   {"analysis/a.md": "x", "depth/longlist.json": {"pairs": pairs}})
+            self.assertIn("depth/longlist.json", why)
+            fx.write(run, "depth/longlist.json", {"pairs": pairs + [{"capability": "c", "workflow": "w"}]})
+            fx.write(run, "jobs/a01.result.json", {"status": "complete", "outputs": ["analysis/a.md"]})
+            import jobs
+            self.assertEqual(jobs.validate(run, "a01"), (True, "done"))
+
+    def test_a_decision_a01_needs_no_long_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            _, ok, why = fx.finish(run, "analyze", {"key": "analyze", "xlsx": False}, {"analysis/a.md": "x"})
+            self.assertTrue(ok, why)
+
+
+class DeepenChainRederiveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        self.cons, (self.th,) = fx.seed_cards(self.run)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def deepen(self, n_imps=5, implied=1, key="deepen:rows"):
+        imps = [{"id": f"I{n}", "claim": f"implication {n}", "rows": ["c01-002", "c02-003"],
+                 "decision_effect": "favours drywood", "used_by": None} for n in range(1, n_imps + 1)]
+        return fx.finish(self.run, "analyze", {"mode": "deepen-rows", "key": key},
+                         lambda j: {"depth/deepen-rows.json": {"origin": "deepen:rows", "implications": imps,
+                                                               "implied": [f"{j}-i{n}" for n in range(1, implied + 1)]},
+                                    **{f"depth/cards/{j}-i{n}.json": fx.implied_card(f"{j}-i{n}")
+                                       for n in range(1, implied + 1)}})
+
+    def test_deepen_rows(self):  # T8
+        _, ok, why = self.deepen(n_imps=4, key="d1")
+        self.assertIn('"implications": [5, ranked]', why)
+        _, ok, why = self.deepen(implied=4, key="d2")
+        self.assertIn("at most 3", why)
+        jid, ok, why = self.deepen()
+        self.assertTrue(ok, why)
+        self.assertEqual(dio.live_cards(self.run)[f"{jid}-i1"]["origin"], "implied")
+
+    def chain(self, key="analyze:depth", **over):
+        dio.dump(self.run / "depth" / "selection.json", {"top": self.cons, "slot": self.th, "consensus": self.cons})
+        files = fx.chain_files(self.cons, self.th, **over)
+        return fx.finish(self.run, "analyze", {"mode": "chain", "key": key}, files)
+
+    def test_chain_and_deltas(self):  # T8, T16 (every delta carries its card's origin)
+        _, ok, why = self.chain(assumptions=[fx.assumption()])
+        self.assertTrue(ok, why)
+        _, ok, why = self.chain(key="c2", deltas=[fx.delta("d1", self.th, origin="thesis:defer")])
+        self.assertIn("d1: origin must be thesis:else", why)
+        _, ok, why = self.chain(key="c3", deltas=[fx.delta("d1", self.th, kind="number")])
+        self.assertIn("a number effect gives change", why)
+        _, ok, why = self.chain(key="c4", deltas=[fx.delta("d1", self.cons, origin="consensus")])
+        self.assertIn("a selected non-consensus card", why)
+        _, ok, why = self.chain(key="c5", assumptions=[fx.assumption(status="supported")])
+        self.assertIn("a tested assumption cites its rows", why)
+        _, ok, why = self.chain(key="c6", deltas=[fx.delta("d1", self.th, rows=("calc-001",))])  # gate (e) needs evidence
+        self.assertIn("for calc-001 cite its input rows", why)
+
+    def test_the_chain_covers_the_consensus_control(self):
+        dio.dump(self.run / "depth" / "selection.json", {"top": self.cons, "slot": self.th, "consensus": self.cons})
+        files = fx.chain_files(self.cons, self.th)
+        del files["depth/chain.json"]["cards"][self.cons]
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "chain", "key": "analyze:depth"}, files)
+        self.assertIn("covers exactly the selected cards and the consensus control", why)
+
+    def test_rederive_writes_phase_1_before_phase_2(self):
+        fx.seed_chain(self.run, self.cons, self.th)
+        dio.dump(self.run / "depth" / "chain-bare.json", {"statements": [{"id": "s1", "card": self.cons, "text": "t"}]})
+        p1 = {"recommendation": "enter commercial", "card": self.cons, "probability": 60}
+        p2 = {"reproofs": [{"id": "s1", "proved": True, "why": "c01-001 says so"}]}
+
+        def files(j):
+            return {f"depth/rederive/{j}.phase1.json": p1, f"depth/rederive/{j}.json": p2}
+        jid, ok, why = fx.finish(self.run, "analyze", {"mode": "rederive", "key": "depth:rederive"}, files)
+        self.assertTrue(ok, why)
+        jid2 = fx.seed_done(self.run, "analyze", {"mode": "rederive", "key": "r2"}, files)
+        later = (self.run / "depth" / "rederive" / f"{jid2}.json").stat().st_mtime + 5
+        os.utime(self.run / "depth" / "rederive" / f"{jid2}.phase1.json", (later, later))
+        import depth_cards
+        self.assertIn("phase 1", depth_cards.check_rederive(self.run, {"id": jid2}, {}))
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "rederive", "key": "r3"},
+                               lambda j: {f"depth/rederive/{j}.phase1.json": p1,
+                                          f"depth/rederive/{j}.json": {"reproofs": []}})
+        self.assertIn("missing s1", why)
+
+
+if __name__ == "__main__":
+    unittest.main()
