@@ -108,6 +108,14 @@ class WaveDepthTest(unittest.TestCase):
         for jid in ("c01", "c02"):
             self.assertNotIn("Depth stage", calls[jid])
 
+    def test_an_untyped_depth_job_is_never_launched(self):  # final review M3: it may read owner notes or the local pack
+        out = run_wave({**self.ARGS, "jobs": [{"id": "a01", "depth": "extract"}, {"id": "a02"}, {"id": "j01", "depth": "consensus"}]})
+        self.assertEqual(sorted(c["opts"]["label"] for c in out["calls"]), ["a02 analyst", "j01 judge"])
+        self.assertEqual(out["result"]["untyped"], {"a01": "untyped depth job: needs biz-research:analyst"})
+        self.assertEqual(out["result"]["skipped"], ["a01"])
+        out = run_wave({**self.ARGS, "typed": ["analyst"], "jobs": [{"id": "a01", "depth": "extract"}]})
+        self.assertEqual(out["calls"][0]["opts"]["agentType"], "biz-research:analyst")
+
     def test_the_effort_lists_agree(self):  # final review: JS/Python EFFORTS parity
         m = re.search(r"const EFFORTS = new Set\(\[([^\]]*)\]\)", (ROOT / "engine" / "wave.js").read_text())
         self.assertEqual(tuple(re.findall(r"'([a-z]+)'", m.group(1))), common.EFFORTS)

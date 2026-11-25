@@ -57,6 +57,10 @@ for (const j of A.jobs || []) {
   else if (CAMPAIGN.has(role) && !TYPED.has(role)) {
     skipped.push(job.id)
     untyped[job.id] = `untyped campaign role: needs biz-research:${role}`
+  } else if (typeof job.depth === 'string' && role !== 'smoke' && !TYPED.has(role)) {
+    // a depth-stage job may read owner notes or the local pack: like a campaign role, it never runs untyped
+    skipped.push(job.id)
+    untyped[job.id] = `untyped depth job: needs biz-research:${role}`
   } else work.push({ ...job, role })
 }
 log(`wave ${A.wave} (${A.stamp}): ${work.length} jobs${skipped.length ? `, skipped ${skipped.join(' ')}` : ''}`)

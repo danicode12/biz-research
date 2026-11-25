@@ -25,9 +25,14 @@ FC_SEARCH_CREDITS = 2  # a Firecrawl search costs about 2 credits and a plain sc
 
 def log(run, event, detail, next_step=None):
     """status.py log RUN <event> <detail> --next <step>. An `approval` line also records the depth-stage flags the
-    owner approved (plan_flags), when PLAN.md set any: resume reads them from the approval after the latest carry."""
+    owner approved (plan_flags), when PLAN.md set any: resume reads them from the approval after the latest carry. It
+    then also records plan_controls, the hash of the PLAN.md lines the depth stage reads live (depth.plan_controls)."""
     pf = plan_flags(run) if event == "approval" else {}
-    log_event(run, event, detail, next_step, **({"plan_flags": pf} if pf else {}))
+    if not pf:
+        log_event(run, event, detail, next_step)
+        return
+    import depth  # here, not at the top: depth imports status (only a flagged plan's approval reads it)
+    log_event(run, event, detail, next_step, plan_flags=pf, plan_controls=depth.plan_controls(run))
 
 
 # engine.md §5 step 4's fallback: the step after the latest stage line (after the latest carry line)
@@ -52,7 +57,8 @@ def resume_point(run):
     the source run's approval and stage lines): {"step", "why"}. No approval there: the plan step (SKILL.md §2;
     after a plain carry, analysis-campaign.md §0 step 2). Else the latest Next from that approval on, except that a `carry --frozen` run (stop.json rule frozen) never enters collection or
     verification: such a Next becomes engine 4.1. With no Next: the step after the latest stage line, else engine 2
-    (before stop.json) or engine 3.1 (after it)."""
+    (before stop.json) or engine 3.1 (after it). A void depth trial (a `void` line, or RUN/depth/void.json, which only
+    a depth run writes) is done, whatever its Next."""
     run = run_dir(run)
     entries = log_since_carry(run)
     approvals = [n for n, e in enumerate(entries) if e.get("event") == "approval"]
@@ -62,6 +68,9 @@ def resume_point(run):
             return {"step": "plan", "why": "no approval after the latest carry line: references/analysis-campaign.md §0 "
                                            "step 2 (an analysis campaign: BRIEF.md and PLAN.md with its Carry line, ask once)"}
         return {"step": "plan", "why": "no approval after the latest carry line: SKILL.md §2 (show PLAN.md, ask once)"}
+    if any(e.get("event") == "void" for e in entries) or (run / "depth" / "void.json").exists():
+        return {"step": "done (void trial)", "why": "the depth question is void (a void line or depth/void.json): "
+                                                   "no memo is written or graded; run jobs.py unlock RUN and stop"}
     stop = _json(run / "stop.json")
     frozen = bool(stop) and stop.get("rule") == "frozen"
     nxt = next((e["next"] for e in reversed(entries[approvals[-1]:]) if isinstance(e.get("next"), str) and e["next"]), None)
@@ -70,8 +79,9 @@ def resume_point(run):
     if frozen:
         return {"step": "engine 4.1: analyze", "why": "carried with --frozen: the collection loop (§2) and §3 never run"}
     stages = [str(e.get("detail") or "") for e in entries if e.get("event") == "stage"]
+    steps = stage_steps(run)
     for detail in reversed(stages):
-        step = next((s for k, s in stage_steps(run) if detail.startswith(k)), None)
+        step = next((s for k, s in steps if detail.startswith(k)), None)
         if step:
             return {"step": step, "why": f"the step after the stage line {detail!r}"}
     return ({"step": "engine 3.1: verification", "why": "stop.json exists and no stage line follows it"} if stop

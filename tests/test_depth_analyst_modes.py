@@ -218,5 +218,72 @@ class MalformedTest(unittest.TestCase):
             depth_cards.problem(self.run, {"id": "a09", "type": "analyze", "key": "analyze"}, {})
 
 
+
+class RefusalBranchTest(unittest.TestCase):
+    """Triage (Task 3): the refusal branches no earlier test reached."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reconcile_cap_and_claims_check_branches(self):
+        cap = reconcile_files()["depth/reconcile.json"]["caps"][0]
+        for n, bad in enumerate(({**cap, "cap": "3"}, {**cap, "row": "c09-999"}, {**cap, "applies_to": None})):
+            _, ok, why = fx.finish(self.run, "analyze", {"mode": "reconcile", "key": f"k{n}"}, reconcile_files(caps=[bad]))
+            self.assertIn("each cap needs id, a numeric cap", why)
+        for n, bad in enumerate(({"row": "c02-004", "verdict": "maybe"}, {"row": ["c02-004"], "verdict": "unclear"})):
+            _, ok, why = fx.finish(self.run, "analyze", {"mode": "reconcile", "key": f"q{n}"},
+                                   reconcile_files(claims_check=[bad]))
+            self.assertIn("each claims_check entry needs a ledger row and a verdict", why)
+
+    def test_extract_needs_lists_and_sourced_claims(self):
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "extract", "key": "e1"},
+                               {"depth/extract.json": {"urls": {}, "claims": []}})
+        self.assertIn("write depth/extract.json", why)
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "extract", "key": "e2"},
+                               {"depth/extract.json": {"urls": [], "claims": [{"claim": "c"}]}})
+        self.assertIn("each claims entry needs the claim and its source", why)
+
+    def test_a_long_list_over_30_pairs_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d, qtypes=("discovery",))
+            pairs = [{"capability": f"cap {n}", "workflow": f"workflow {n}", "rows": []} for n in range(31)]
+            _, ok, why = fx.finish(run, "analyze", {"key": "analyze", "xlsx": False},
+                                   {"analysis/a.md": "x", "depth/longlist.json": {"pairs": pairs}})
+            self.assertIn("(20-30)", why)
+
+    def test_rederive_refusals(self):
+        cons, (th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, cons, th)
+        dio.dump(self.run / "depth" / "chain-bare.json", {"statements": [{"id": "s1", "card": cons, "text": "t"}]})
+        good1 = {"recommendation": "enter commercial", "card": cons, "probability": 60}
+        good2 = {"reproofs": [{"id": "s1", "proved": True, "why": "c01-001 says so"}]}
+        cases = (({}, good2, "write depth/rederive/"),
+                 ({**good1, "probability": 101}, good2, "phase 1 needs recommendation"),
+                 ({**good1, "card": [cons]}, good2, "phase 1 needs recommendation"),
+                 ({**good1, "card": "o99"}, good2, "phase 1 needs recommendation"),
+                 (good1, {"reproofs": [{"id": "s1", "proved": "yes", "why": "w"}]}, "each re-proof needs proved"),
+                 (good1, {"reproofs": [{"id": ["s1"], "proved": True, "why": "w"}]}, "missing s1"))
+        for n, (p1, p2, want) in enumerate(cases):
+            files = {**({"depth/rederive/{j}.phase1.json": p1} if p1 else {}), "depth/rederive/{j}.json": p2}
+            _, ok, why = fx.finish(self.run, "analyze", {"mode": "rederive", "key": f"r{n}"},
+                                   lambda j, f=files: {k.format(j=j): v for k, v in f.items()})
+            self.assertIn(want, why, (p1, p2))
+
+    def test_a_bar_effect_names_its_bar(self):
+        cons, (th,) = fx.seed_cards(self.run)
+        dio.dump(self.run / "depth" / "selection.json", {"top": cons, "slot": th, "consensus": cons})
+        d = fx.delta("d1", th, kind="bar")
+        del d["effect"]["bar"]
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "chain", "key": "analyze:depth"},
+                               fx.chain_files(cons, th, deltas=[d]))
+        self.assertIn("d1: a bar effect names the bar or gate", why)
+        d = fx.delta("d1", th, source={"implication": ["I1"]})
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "chain", "key": "c2"}, fx.chain_files(cons, th, deltas=[d]))
+        self.assertIn("source.implied and source.implication are IDs", why)
+
+
 if __name__ == "__main__":
     unittest.main()

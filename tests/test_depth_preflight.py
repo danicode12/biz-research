@@ -67,10 +67,61 @@ class PreflightTest(unittest.TestCase):
         p = json.loads((self.run / "plan.json").read_text())
         fx.write(self.run, "plan.json", {**p, "materiality": 10.0})
         self.assertEqual(depth.edited_flags(self.run), {"materiality": (25.0, 10.0)})
-        self.assertIn("materiality line changed after the approval", self.go()[0])
+        self.assertIn("Materiality line changed after the approval", self.go()[0])
         fx.write(self.run, "plan.json", {k: v for k, v in p.items() if k != "depth"})  # even Depth removed is caught
         self.assertEqual(list(depth.edited_flags(self.run)), ["depth"])
         self.assertEqual(len(depth.preflight(self.run, [], "claude-opus-5-5")), 1)
+
+    def test_a_depth_control_line_edited_after_the_approval_is_refused(self):  # final review M4
+        import status
+        status.log(self.run, "approval", "plan approved")
+        line = json.loads((self.run / "log.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(line["plan_controls"], depth.plan_controls(self.run))
+        self.assertEqual(self.go(), [])
+        plan = (self.run / "PLAN.md").read_text()
+        for edit in ("**Depth off:** deepen\n", "**Discovery bars:** N 2, X 5%\n",
+                     "## Depth directions\n- else: residential instead\n"):
+            fx.write(self.run, "PLAN.md", plan + edit)
+            self.assertEqual(list(depth.edited_flags(self.run)), [depth.CONTROLS], edit)
+            (p,) = self.go()
+            self.assertIn("PLAN.md's Depth off, Discovery bars or Depth directions lines changed after the approval", p)
+            self.assertIn('status.py log RUN approval "<what the owner approved>"', p)
+        fx.write(self.run, "PLAN.md", plan)
+        self.assertEqual(self.go(), [])
+
+    def test_an_approval_logged_before_the_controls_hash_compares_flags_only(self):
+        import common
+        from common import log_event
+        log_event(self.run, "approval", "plan approved", plan_flags=common.plan_flags(self.run))
+        fx.write(self.run, "PLAN.md", "# Plan\n**Depth off:** deepen\n")
+        self.assertNotIn(depth.CONTROLS, depth.edited_flags(self.run))
+
+    def test_flag_refusals_name_the_plan_line(self):  # triage Task 10: PLAN labels
+        import status
+        status.log(self.run, "approval", "plan approved")
+        p = json.loads((self.run / "plan.json").read_text())
+        fx.write(self.run, "plan.json", {**p, "question_types": ["decision"]})
+        self.assertIn("PLAN.md's Question types line changed", self.go()[0])
+
+    def test_git_tag_without_git_is_no_tag(self):  # triage Task 10: never a traceback in preflight --tag
+        with mock.patch.object(depth.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertEqual(depth.git_tag(), "")
+            self.assertIn("is at an untagged commit, not depth-v1", self.go(tag="depth-v1")[0])
+        done = mock.Mock(returncode=0, stdout="depth-v1\n")
+        with mock.patch.object(depth.subprocess, "run", return_value=done):
+            self.assertEqual(depth.git_tag(), "depth-v1")
+            self.assertEqual(self.go(tag="depth-v1"), [])
+
+    def test_cli_go_and_no_flag_exit_0(self):  # triage Task 10
+        for prep in (lambda: None, lambda: fx.write(self.run, "plan.json", {
+                **json.loads((self.run / "plan.json").read_text()), "depth": None})):
+            prep()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as e:
+                depth.main(["preflight", str(self.run), "--typed", *depth.TYPED_NEEDED, "--session-model",
+                            "claude-opus-5-5"])
+            self.assertEqual(e.exception.code, 0)
+            self.assertEqual(json.loads(out.getvalue()), {"go": True, "problems": []})
 
     def test_cli_exit_code(self):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:

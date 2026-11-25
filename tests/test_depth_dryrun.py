@@ -169,6 +169,7 @@ class DepthDryRunTest(unittest.TestCase):
             self.step(name)
         self.assertEqual(len(dio.live_cards(self.run)), 6)  # consensus, inherited and four theses
         screens = create(self.run, "screens")
+        self.assertEqual(len(screens), 12)  # six cards, groups a and e each (a decision question)
         self.wave(screens[:5])
         self.assertEqual(create(self.run, "screens"), screens)  # killed mid-step: the rerun reuses every job
         self.assertIn("waiting for sweep2", depth.ready(self.run, "calc"))
@@ -186,14 +187,22 @@ class DepthDryRunTest(unittest.TestCase):
             self.step(name)
         st = depth.status(self.run)  # the premise row has no verdict yet: the steps after the chain wait for it
         self.assertEqual(len(st["verify_ids"]), 1)
+        self.assertFalse(depth_gate.gate(self.run)[0]["conditions"]["e"])  # gate (e): no verdict, no credit
         self.assertIn("premise rows not sent to verification yet", depth.ready(self.run, "flags"))
         self.wave(jobs.verify_batches(self.run, extra=st["verify_ids"]))  # engine.md §4.1b step 3, after the chain
         self.assertEqual(depth.status(self.run)["verify_ids"], [])
+        self.assertTrue(depth_gate.gate(self.run)[0]["conditions"]["e"])
         for name in ("flags", "referees", "redteam", "predict", "predict-match", "rederive"):
             self.step(name)
         self.assertEqual(len(dio.complete_keys(self.run, "depth:predict:")), 3)
         self.assertEqual({f["origin"] for f in depth_gate.build_flags(self.run)}, {"reconcile", "assumption", "implied"})
+        rt = dio.keyed(self.run)["redteam"]  # §4 step 2: the red team's evidence checks run before the answer
+        check = jobs.new_job(self.run, "collect", {"question": "red-team check", "key": f"redteam:{rt}:1", "items": []})
+        self.assertIn(f"the red team's evidence checks are pending ({check})", depth.ready(self.run, "answer"))
+        self.wave([check])
+        (self.run / "depth" / "flags.json").unlink()
         (answer,) = create(self.run, "answer")
+        self.assertTrue((self.run / "depth" / "flags.json").exists())  # specs answer refreshes what the agent reads
         self.wave([answer], fail=[answer])
         self.assertEqual(depth.status(self.run)["consumption"], "retry-due")
         return answer

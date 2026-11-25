@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 import precheck
@@ -122,6 +123,43 @@ class PrecheckTest(unittest.TestCase):
         bare = [{"judge": n, "memos": {"X": judge(n)["memos"]["X"]}} for n in ("opus", "sonnet")]
         v = refused(bare, hits_d={})
         self.assertTrue(v["refused"])
+
+    def test_key_ids_are_non_empty_strings(self):  # final review M8: a None id was "hit" by an item with no key
+        for bad in (None, "", ["k1"], {"id": "k1"}):
+            items = [{"id": bad, "text": "x"}] + KEY["items"][1:]
+            js = [judge(n, c=("k2", "k3", "kP")) for n in ("opus", "sonnet")]
+            for j in js:
+                j["memos"]["X"]["items"].append({"argued": True, "changes_decision": True, "paragraphs": [1]})
+            v = precheck.verdict(js, LAB, {**KEY, "items": items}, HITS_D)
+            self.assertFalse(v["checks"]["key"], bad)
+            self.assertFalse(v["pass"], bad)
+        for bad in (None, ["kP"], "kP"):
+            v = precheck.verdict(both(), LAB, {**KEY, "planted": bad if bad == "kP" else {"id": bad}}, HITS_D)
+            self.assertFalse(v["checks"]["key"], bad)
+
+    def test_a_malformed_judge_file_never_hides_the_verdict(self):  # final review M8: attribute ran before print
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            bad = judge("opus")
+            bad["memos"]["X"]["items"][0]["paragraphs"] = ["one", None, {"p": 1}]
+            bad["decoy"] = {"argued": False}
+            files = {"lab": LAB, "key": KEY, "j1": bad, "j2": judge("sonnet"), "hc": {"origins": {}},
+                     "hd": HITS_D, "dc": {"deltas": [{"id": ["d1"]}, "d2"]}, "dd": [], "mc": {"x": 1}, "md": {}}
+            for name, body in files.items():
+                (d / f"{name}.json").write_text(json.dumps(body))
+            p = lambda n: str(d / f"{n}.json")  # noqa: E731
+            argv = ["score", p("lab"), p("key"), p("j1"), p("j2"), "--hits-c", p("hc"), "--hits-d", p("hd"),
+                    "--delta-c", p("dc"), "--delta-d", p("dd"), "--map-c", p("mc"), "--map-d", p("md")]
+            with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as e:
+                precheck.main(argv)
+            self.assertEqual(e.exception.code, 0)
+            self.assertTrue(json.loads(out.getvalue())["pass"])
+            with mock.patch.object(precheck, "attribute", side_effect=KeyError("memos")), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+                precheck.main(argv)
+            got = json.loads(out.getvalue())
+            self.assertTrue(got["pass"])
+            self.assertEqual(got["attribute_error"], "KeyError: 'memos'")
 
     def test_attribution_by_origin(self):
         deltas = {"C": [{"id": "d1", "origin": "thesis:anomaly"}, {"id": "d2", "origin": "referee:M4"}], "D": []}

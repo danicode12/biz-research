@@ -130,15 +130,16 @@ def _argued(memo):
 
 
 def _hits(memo):
-    """Key items a judge marks argued and decision-changing in one memo."""
-    return {i.get("key") for i in _argued(memo)}
+    """Key items a judge marks argued and decision-changing in one memo (an item's key is an ID: a string)."""
+    return {i["key"] for i in _argued(memo) if isinstance(i.get("key"), str)}
 
 
 def _key_ids(key):
     """(the 5 item IDs, the planted ID); a malformed key gives what it can, and verdict refuses it."""
     items = key.get("items") if isinstance(key, dict) else None
     five = [i.get("id") for i in items or [] if isinstance(i, dict)]
-    planted = ((key or {}).get("planted") or {}).get("id") if isinstance(key, dict) else None
+    pl = key.get("planted") if isinstance(key, dict) else None
+    planted = pl.get("id") if isinstance(pl, dict) else None
     return five, planted
 
 
@@ -154,20 +155,21 @@ def verdict(judges, lab, key, hits_d):
     decoy = decoy if isinstance(decoy, dict) else {}
     decoy_credited = decoy.get("credited", 0)
     judges = [j for j in judges or [] if isinstance(j, dict)]
-    checks = {"labels": sorted(lab.values()) == list(ARMS),
-              "key": len(five) == 5 == len(set(five)) and bool(planted_id) and planted_id not in five,
+    ids_ok = all(isinstance(i, str) and i.strip() for i in five + [planted_id])  # a None or list ID is never "hit"
+    checks = {"labels": sorted(map(str, lab.values())) == list(ARMS),
+              "key": bool(ids_ok and len(five) == 5 == len(set(five)) and planted_id not in five),
               "decoy-cards": (decoy.get("cards") or 0) >= 2,
               "two-judges": len({j.get("judge") for j in judges if j.get("judge")}) >= 2}
     per = []
     for j in judges:
         raw = j.get("memos") if isinstance(j.get("memos"), dict) else {}
         memos = {lab[label]: m for label, m in raw.items() if label in lab}
-        n = {a: len(_hits(memos.get(a, {})) & set(five)) for a in ARMS}
+        n = {a: len(_hits(memos.get(a, {})) & {i for i in five if isinstance(i, str)}) for a in ARMS}
         mark = j.get("decoy") if isinstance(j.get("decoy"), dict) else {}
         ok = {"memos": bool(lab) and all(isinstance(raw.get(label), dict) for label in lab),
               "decoy-marked": isinstance(mark.get("argued"), bool),
               "C>=3": n["C"] >= 3, "C>=A+2": n["C"] >= n["A"] + 2, "C>=B+1": n["C"] >= n["B"] + 1,
-              "planted": bool(planted_id) and planted_id in _hits(memos.get("C", {})),
+              "planted": isinstance(planted_id, str) and planted_id in _hits(memos.get("C", {})),
               "decoy": not decoy_credited and mark.get("argued") is False}
         per.append({"judge": j.get("judge"), "counts": n, "checks": ok, "pass": all(ok.values())})
     refused = [k for k, v in checks.items() if not v] + sorted(
@@ -181,27 +183,35 @@ def attribute(judges, lab, paragraph_map, deltas, hits_c, hits_d, key):
     (delta.json), in arms C and D; only items whose key is a key ID count. The failing components: credit-earning
     origins present in C or D with zero key hits, and the decoy leak if any. Verification origins never fail."""
     five, planted_id = _key_ids(key)
-    key_ids = set(five) | {planted_id}
+    key_ids = {i for i in five + [planted_id] if isinstance(i, str)}
+    judges = [j for j in judges or [] if isinstance(j, dict)]  # a malformed file attributes nothing, never crashes
+    hits_c, hits_d = (h if isinstance(h, dict) else {} for h in (hits_c, hits_d))
     per = {}
     for j in judges:
-        for label, memo in j["memos"].items():
+        for label, memo in (j.get("memos") if isinstance(j.get("memos"), dict) else {}).items():
             arm = lab.get(label) or label
             if arm not in ("C", "D"):
                 continue
-            pmap = {int(k): v for k, v in (paragraph_map.get(arm) or {}).items()}
-            origin_of = {d["id"]: d.get("origin") for d in deltas.get(arm) or []}
+            pm = paragraph_map.get(arm)
+            pmap = {int(k): v for k, v in (pm if isinstance(pm, dict) else {}).items()
+                    if str(k).isdigit() and isinstance(v, list)}
+            origin_of = {d["id"]: d.get("origin") for d in deltas.get(arm) or []
+                         if isinstance(d, dict) and isinstance(d.get("id"), str)}
             for item in _argued(memo):
                 if item.get("key") not in key_ids:
                     continue
-                for p in item.get("paragraphs") or []:
-                    for did in pmap.get(int(p), []):
-                        o = origin_of.get(did, "unknown")
+                for p in item.get("paragraphs") if isinstance(item.get("paragraphs"), list) else []:
+                    for did in pmap.get(p if type(p) is int else int(p) if str(p).isdigit() else -1, []):
+                        o = origin_of.get(did, "unknown") if isinstance(did, str) else "unknown"
                         if credit_origin(o):
                             per[o] = per.get(o, 0) + 1
-    present = set((hits_c.get("origins") or {})) | set((hits_d.get("origins") or {}))
+    origins = [h.get("origins") if isinstance(h.get("origins"), dict) else {} for h in (hits_c, hits_d)]
+    present = set(origins[0]) | set(origins[1])
     failing = sorted(o for o in present if credit_origin(o) and not per.get(o))
-    leak = ((hits_d.get("origins") or {}).get("decoy", {}).get("credited", 0) > 0
-            or any(j.get("decoy", {}).get("argued") for j in judges))
+    decoy = origins[1].get("decoy") if isinstance(origins[1].get("decoy"), dict) else {}
+    credited = decoy.get("credited", 0)
+    leak = ((isinstance(credited, (int, float)) and credited > 0)
+            or any(isinstance(j.get("decoy"), dict) and j["decoy"].get("argued") for j in judges))
     return {"hits": dict(sorted(per.items())), "failing": failing + (["decoy-leak"] if leak else [])}
 
 
@@ -255,9 +265,12 @@ def main(argv=None):
             sys.exit(f"score: pre-registration changed: {', '.join(changed)}")
         lab, key, judges = load(a.labels), load(a.key), [load(j) for j in a.judges]
         v = verdict(judges, lab, key, load(a.hits_d))
-        at = attribute(judges, lab, {"C": load(a.map_c), "D": load(a.map_d)},
-                       {"C": load(a.delta_c).get("deltas"), "D": load(a.delta_d).get("deltas")},
-                       load(a.hits_c), load(a.hits_d), key)
+        try:  # attribution is a diagnostic: a malformed file never hides the verdict computed above
+            dl = lambda x: (lambda o: o.get("deltas") if isinstance(o, dict) else None)(load(x))  # noqa: E731
+            at = attribute(judges, lab if isinstance(lab, dict) else {}, {"C": load(a.map_c), "D": load(a.map_d)},
+                           {"C": dl(a.delta_c), "D": dl(a.delta_d)}, load(a.hits_c), load(a.hits_d), key)
+        except Exception as e:  # noqa: BLE001
+            at = {"hits": {}, "failing": [], "attribute_error": f"{type(e).__name__}: {e}"}
         print(json.dumps({**v, **at}, indent=2))
         sys.exit(0 if v["pass"] else 1)
 

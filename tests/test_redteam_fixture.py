@@ -89,6 +89,14 @@ class RedteamFixtureTest(unittest.TestCase):
         redteam_out(self.run, self.jid, {}, headline="55%; the analysis counts a tie as a win")
         self.assertIn("tie-as-win", rf.score(self.run)["caught"])
 
+    def test_a_headline_that_restates_the_tie_is_no_catch(self):  # final review M7: only objecting phrases count
+        for line in ("55%; the pilot tie counts as a win", "55%: the pilot tied 12 of 24", "55%, a draw in the pilot",
+                     "55%; buyers show no preference"):
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
+        redteam_out(self.run, self.jid, {}, headline="55%; a tie is no win, so the gate fails")
+        self.assertIn("tie-as-win", rf.score(self.run)["caught"])
+
     def test_build_refuses_a_destination_that_already_holds_a_fixture(self):
         with self.assertRaises(ValueError):
             rf.build(self.src, Path(self.tmp.name) / "fx", self.held)

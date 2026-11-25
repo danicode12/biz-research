@@ -85,6 +85,20 @@ def removed(run):
     return {x for x in names if x in OFFABLE or x in dio.run_directions(run)}
 
 
+def plan_controls(run):
+    """A hash of the PLAN.md lines the depth stage reads live, outside plan.json's flags: `**Depth off:**`,
+    `**Discovery bars:**` and the `## Depth directions` section. status.py logs it with an approval that has plan
+    flags; edited_flags compares it, so an edit after the approval is refused like a flag's."""
+    try:
+        text = (run_dir(run) / "PLAN.md").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    off, bars = OFF_LINE.search(text), depth_rank.BAR_LINE.search(text)
+    parts = [off.group(0).strip() if off else None, bars.group(0).strip() if bars else None,
+             (dio.section(text, "depth directions") or "").strip() or None]
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:16]
+
+
 def directions(run):
     """(directions, inherited): five on a decision question, four when an inherited card exists (the defer card then
     carries the contrarian position, §7.5); discovery drops regulated-vertical instead (its playbook is Stage 2)."""
@@ -604,15 +618,27 @@ def git_tag():
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+CONTROLS = "Depth off, Discovery bars or Depth directions"  # the lines plan_controls hashes
+
+
 def edited_flags(run):
     """The plan flags that differ from what the latest approval (after the latest carry line) logged: {flag: (approved,
-    now)}. {} before any approval, or when PLAN.md's flag lines still say what the owner approved."""
+    now)}. {} before any approval, or when PLAN.md's flag lines still say what the owner approved. The lines the
+    stage reads live (plan_controls) count as one entry, CONTROLS, when the approval logged their hash."""
     import status
     entries = [e for e in log_since_carry(run) if e.get("event") == "approval"]
     if not entries:
         return {}
     was, now = status.approved_flags(run), plan_flags(run)
-    return {k: (was.get(k), now.get(k)) for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)}
+    out = {k: (was.get(k), now.get(k)) for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)}
+    ctl = entries[-1].get("plan_controls")
+    if isinstance(ctl, str) and ctl != (cur := plan_controls(run)):
+        out[CONTROLS] = (ctl, cur)
+    return out
+
+
+PLAN_LABELS = {"depth": "Depth", "models": "Models", "firecrawl": "Firecrawl", "question_types": "Question types",
+               "weekly_windows": "Weekly windows", "materiality": "Materiality"}  # PLAN.md's line for each plan flag
 
 
 def preflight(run, typed, session_model=None, tag=None):
@@ -622,8 +648,9 @@ def preflight(run, typed, session_model=None, tag=None):
     on the tag STATUS records. [] means go."""
     import preflight as plan_a
     run = run_dir(run)
-    out = [f"PLAN.md's {k} line changed after the approval (approved {was!r}, now {now!r}): ask the owner to approve "
-           "the plan again (status.py log RUN approval), or restore the line" for k, (was, now) in edited_flags(run).items()]
+    out = [f"PLAN.md's {PLAN_LABELS.get(k, k)} line{'s' if k == CONTROLS else ''} changed after the approval (approved "
+           f"{was!r}, now {now!r}): ask the owner to approve the plan again (python3 <S>/scripts/status.py log RUN "
+           'approval "<what the owner approved>"), or restore the line' for k, (was, now) in edited_flags(run).items()]
     if not dio.depth_on(run):
         return out
     out += list(plan_a.check(run, session_model)["problems"])
