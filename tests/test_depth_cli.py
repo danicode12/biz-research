@@ -132,12 +132,47 @@ class SpecsTest(unittest.TestCase):
         self.assertEqual([(s["key"], s["flags"]) for s in r],
                          [("analyze:redteam:retry:1", "referee"), ("analyze:redteam:retry:2", "local")])
 
-    def test_predict_samples_only_for_deltas_past_conditions_a_to_c(self):
+    def test_predict_samples_run_once_any_delta_passes_a_whatever_b_and_c(self):  # v1.3 (d)
         cons, (th,) = fx.seed_cards(self.run)
+        fx.write(self.run, "PLAN.md", "# Plan\n## Frozen question\n- Decision: enter commercial termite work in 2027, "
+                                      "or not.\n- Win condition: two school contracts.\n\n## Key questions\n1. x\n")
         fx.seed_chain(self.run, cons, th, deltas=[fx.delta("d1", th), fx.delta("d2", th, kind="number", change=0.1)])
-        fx.seed_referee(self.run, "M3", [fx.ruling("d1"), fx.ruling("d2")])
-        keys = [s["key"] for s in depth.s_predict(self.run, dio.keyed(self.run))]
-        self.assertEqual(keys, ["depth:predict:d1:1", "depth:predict:d1:2", "depth:predict:d1:3"])
+        self.assertEqual(depth.STEPS["predict"][2], ("chain",))  # after the chain: no referee ruling needed
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1", absent=False), fx.ruling("d2", material=False)])
+        specs = depth.s_predict(self.run, dio.keyed(self.run))
+        self.assertEqual([s["key"] for s in specs], ["depth:predict:1", "depth:predict:2", "depth:predict:3"])
+        for s in specs:  # only the decision question and the consensus card: never a delta's question or claim
+            self.assertEqual(s["inputs"], [f"depth/cards/{cons}.json"])
+            self.assertEqual(s["question"], "- Decision: enter commercial termite work in 2027, or not.\n"
+                                            "- Win condition: two school contracts.")
+            for d in dio.load_dict(self.run / "depth" / "delta.json")["deltas"]:
+                self.assertNotIn(d["question"], json.dumps(s))
+                self.assertNotIn(d["claim"], json.dumps(s))
+        for n, j in enumerate(fx.seed_predict(self.run, []), 1):  # samples done: predict-match pairs every (a) delta
+            self.assertEqual(dio.keyed(self.run)[f"depth:predict:{n}"], j)
+        (pm,) = depth.s_predict_match(self.run, dio.keyed(self.run))
+        samples = [dio.keyed(self.run)[f"depth:predict:{n}"] for n in (1, 2, 3)]
+        self.assertEqual(pm["pairs"], [{"delta": d, "sample": s} for d in ("d1", "d2") for s in samples])
+
+    def test_no_predict_samples_when_no_delta_passes_a(self):
+        cons, (th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, cons, th, deltas=[fx.delta("d1", th, origin="redteam")])
+        self.assertEqual(depth.s_predict(self.run, dio.keyed(self.run)), [])
+
+    def test_the_predict_question_falls_back_to_the_brief(self):
+        cons, (th,) = fx.seed_cards(self.run)
+        fx.write(self.run, "BRIEF.md", "# Brief\n- **Decision this research feeds:** enter commercial work?\n")
+        fx.seed_chain(self.run, cons, th)
+        (s, *_) = depth.s_predict(self.run, dio.keyed(self.run))
+        self.assertEqual(s["question"], "# Brief\n- **Decision this research feeds:** enter commercial work?")
+
+    def test_m3_reads_the_consensus_card_never_the_chain(self):  # v1.3 (b)
+        cons, (th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, cons, th)
+        refs = {s["failure_mode"]: s["inputs"] for s in depth.s_referees(self.run, dio.keyed(self.run))}
+        self.assertEqual(refs["M3"], [f"depth/cards/{cons}.json", "depth/delta.json", "depth/selection.json"])
+        self.assertEqual(refs["M3"], fx.referee_inputs(self.run, "M3"))
+        self.assertEqual(refs["M4"], ["depth/chain.json", "depth/delta.json", "depth/selection.json"])
 
     def test_a_skipped_stage_refuses_the_steps_after_it(self):
         fx.seed_cards(self.run, ("else", "defer"))
@@ -368,7 +403,7 @@ class ReviewTest(RunCase):
         cons, th = fx.credited_stage(self.run)
         keys = dio.keyed(self.run)
         made = [s["key"] for s in depth.s_predict(self.run, keys)]
-        self.assertEqual(made, [f"depth:predict:d1:{n}" for n in (1, 2, 3)])
+        self.assertEqual(made, [f"depth:predict:{n}" for n in (1, 2, 3)])
         self.assertTrue(all(k in keys for k in made))
         self.assertTrue(depth_gate.gate(self.run, keys=keys)[0]["conditions"]["d"])
         (pm,) = depth.s_predict_match(self.run, keys)

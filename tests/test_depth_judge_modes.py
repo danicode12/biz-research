@@ -282,26 +282,54 @@ class PredictRefereeRedteamTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_predict_answers_its_own_question(self):
-        q = "Which termite segment in the metro grows fastest?"
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "predict", "key": "depth:predict:d1:1", "question": q},
-                               lambda j: {f"depth/predict/{j}.json": {"question": q, "answer": "drywood"}})
+    def test_predict_lists_its_implications_for_the_decision_question(self):  # v1.3 (d): no delta question
+        q = "- Decision: enter commercial termite work in 2027, or not."
+        spec = lambda n: {"mode": "predict", "key": f"depth:predict:{n}", "question": q,  # noqa: E731
+                          "inputs": [f"depth/cards/{self.cons}.json"]}
+        _, ok, why = fx.finish(self.run, "redteam", spec(1),
+                               lambda j: {f"depth/predict/{j}.json": {"question": q, "implications": ["drywood grows"]}})
         self.assertTrue(ok, why)
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "predict", "key": "depth:predict:d1:2", "question": q},
-                               lambda j: {f"depth/predict/{j}.json": {"question": "another", "answer": "x"}})
-        self.assertIn("verbatim", why)
+        for n, body in enumerate(({"question": "another", "implications": ["x"]},
+                                  {"question": q, "answer": "drywood"},  # the v1.2 shape: an answer, no list
+                                  {"question": q, "implications": []},
+                                  {"question": q, "implications": "drywood grows"},
+                                  {"question": q, "implications": ["drywood grows", ""]},
+                                  {"question": q, "implications": [f"item {i}" for i in range(21)]}), 2):
+            with self.subTest(body=body):
+                _, ok, why = fx.finish(self.run, "redteam", spec(n), lambda j, b=body: {f"depth/predict/{j}.json": b})
+                self.assertFalse(ok)
+                self.assertIn("implications", why)
+
+    def predict_sample(self, implications=("drywood work grows faster than commercial work",)):
+        n = len(dio.complete_keys(self.run, "depth:predict:")) + 1
+        return fx.seed_done(self.run, "redteam", {"mode": "predict", "key": f"depth:predict:{n}", "question": "q"},
+                            lambda j: {f"depth/predict/{j}.json": {"question": "q", "implications": list(implications)}})
 
     def test_predict_match_rules_every_pair(self):
-        pairs = [{"delta": "d1", "sample": "r01"}, {"delta": "d1", "sample": "r02"}]
+        r01, r02 = self.predict_sample(), self.predict_sample(("commercial stays larger",))
+        pairs = [{"delta": "d1", "sample": r01}, {"delta": "d1", "sample": r02}]
         _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m1", "pairs": pairs},
                                lambda j: {f"depth/predict-match/{j}.json": {"matches": [
-                                   {"delta": "d1", "sample": "r01", "stated": True, "quote": ""}]}})
-        self.assertIn("missing d1/r02", why)
+                                   {"delta": "d1", "sample": r01, "stated": True, "quote": ""}]}})
+        self.assertIn(f"missing d1/{r02}", why)
         _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m2", "pairs": pairs},
                                lambda j: {f"depth/predict-match/{j}.json": {"matches": [
-                                   {"delta": "d1", "sample": "r01", "stated": True, "quote": ""},
-                                   {"delta": "d1", "sample": "r02", "stated": False}]}})
+                                   {"delta": "d1", "sample": r01, "stated": True, "quote": ""},
+                                   {"delta": "d1", "sample": r02, "stated": False}]}})
         self.assertIn("a stated match quotes the sample", why)
+
+    def test_a_stated_match_quotes_an_implication_of_its_sample(self):  # v1.3: the delta is in the sample's list
+        r01, r02 = self.predict_sample(), self.predict_sample(("commercial stays larger",))
+        pairs = [{"delta": "d1", "sample": r01}, {"delta": "d1", "sample": r02}]
+        body = lambda quote: {"matches": [{"delta": "d1", "sample": r01, "stated": True, "quote": quote},  # noqa: E731
+                                          {"delta": "d1", "sample": r02, "stated": False}]}
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m3", "pairs": pairs},
+                               lambda j: {f"depth/predict-match/{j}.json": body("drywood is the better bet")})
+        self.assertFalse(ok)
+        self.assertIn("implications", why)
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m4", "pairs": pairs},
+                               lambda j: {f"depth/predict-match/{j}.json": body("Drywood work  grows faster")})
+        self.assertTrue(ok, why)
 
     def referee(self, fm, body, key=None):
         return fx.finish(self.run, "redteam", {"mode": "referee", "failure_mode": fm, "key": key or f"referee:{fm}"},

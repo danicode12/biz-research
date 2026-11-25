@@ -41,6 +41,24 @@ class DepthStageDocsTest(unittest.TestCase):
         self.assertIn("Never open `RUN/analysis/`", section(text, "referee"))
         self.assertIn("cite the calc row's input rows", section(text, "chain"))
 
+    def test_the_v13_gate_repairs_are_in_the_agent_text(self):  # D9 failure analysis finding 6, defects 1-4
+        text = (ROOT / "references" / "depth-modes.md").read_text()
+        ref = section(text, "referee")
+        for must in ("M3: the consensus card `RUN/depth/cards/<consensus>.json` in place of the chain",
+                     "absent from the consensus card", "never open `RUN/depth/chain.json`",
+                     "names none of a delta's premise rows does not block", "reverses the earlier ruling"):
+            self.assertIn(must, ref)
+        self.assertNotIn("developed consensus chain", ref)
+        self.assertIn("absent from the consensus card", section(text, "chain"))
+        pred = section(text, "predict")
+        for must in ("the owner's decision question", "the consensus card", '"implications"', "1 to 20"):
+            self.assertIn(must, pred)
+        self.assertNotIn('"answer"', pred)
+        self.assertIn("without seeing any delta", section(text, "predict-match"))
+        self.assertIn('"expert_default": "kept|changed"', section(text, "depth-answer"))
+        self.assertIn("recommendation_change", section(text, "write"))
+        self.assertIn("changed-recommendation line", section(text, "grade"))
+
     def test_the_red_team_section_is_general(self):  # D9 red-team diagnosis: no fixture content, a fail-closed read
         body = section((ROOT / "references" / "depth-modes.md").read_text(), "depth-redteam")
         for gone in ("A tie is no win", "A scorer study cited about writers", "writers", "scorer",

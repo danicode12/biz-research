@@ -371,7 +371,7 @@ def check_chain(run, job, res):
         if d.get("origin") != origin:
             return f"{d['id']}: origin must be {origin}"
         if not (dio.filled(d.get("claim")) and dio.filled(d.get("question"))):
-            return f"{d['id']}: needs the claim and the question it answers (the predict samples get only the question)"
+            return f"{d['id']}: needs the claim and the question it answers"
         pr = d.get("premise_rows")
         if not (isinstance(pr, list) and pr and all(dio.usable(led, r) for r in pr)):
             return f"{d['id']}: premise_rows must be usable ledger rows"
@@ -556,7 +556,13 @@ def check_rank(run, job, res):
     return ""
 
 
+def _norm(text):
+    return " ".join(str(text).lower().split())
+
+
 def check_predict_match(run, job, res):
+    """v1.3: each pair rules whether the delta is in the sample's own list of implications; a stated match quotes the
+    implication that states it (words copied from that list)."""
     f = dio.load_dict(dio.ddir(run) / "predict-match" / f"{job['id']}.json")
     got = {(m["delta"], m["sample"]): m for m in f.get("matches") or []
            if isinstance(m, dict) and _id(m.get("delta")) and _id(m.get("sample"))}
@@ -568,6 +574,11 @@ def check_predict_match(run, job, res):
         m = got[(d, s)]
         if not isinstance(m.get("stated"), bool) or (m["stated"] and not dio.filled(m.get("quote"))):
             return f"{d}/{s}: stated true|false, and a stated match quotes the sample"
+        if m["stated"]:
+            imps = dio.load_dict(dio.ddir(run) / "predict" / f"{s}.json").get("implications")
+            if not any(_norm(m["quote"]) in _norm(i) for i in imps or [] if isinstance(i, str)):
+                return (f"{d}/{s}: the quote is copied from one of the sample's implications "
+                        f"(depth/predict/{s}.json)")
     return ""
 
 
@@ -594,10 +605,18 @@ def check_referee(run, job, res):
     return ""
 
 
+PREDICT_MAX = 20  # implications per predict sample
+
+
 def check_predict(run, job, res):
+    """v1.3: a predict sample answers the decision question with its own list of the implications that would change
+    the consensus card's decision (1 to PREDICT_MAX non-empty strings)."""
     f = dio.load_dict(dio.ddir(run) / "predict" / f"{job['id']}.json")
-    if f.get("question") != job.get("question") or not dio.filled(f.get("answer")):
-        return f'write depth/predict/{job["id"]}.json: {{"question": <your spec\'s question, verbatim>, "answer"}}'
+    imps = f.get("implications")
+    if f.get("question") != job.get("question") or not (
+            isinstance(imps, list) and 0 < len(imps) <= PREDICT_MAX and all(isinstance(i, str) and i.strip() for i in imps)):
+        return (f'write depth/predict/{job["id"]}.json: {{"question": <your spec\'s question, verbatim>, '
+                f'"implications": [<1 to {PREDICT_MAX} strings>]}}')
     return ""
 
 
@@ -877,6 +896,9 @@ def check_answer(run, job, res):
     ans = dio.load_dict(dio.ddir(run) / "answers" / f"{jid}.json").get("answers")
     if not md.exists() or not isinstance(ans, list):
         return f"write analysis/{jid}.md and depth/answers/{jid}.json"
+    if dio.load_dict(dio.ddir(run) / "answers" / f"{jid}.json").get("expert_default") not in ("kept", "changed"):
+        return (f'depth/answers/{jid}.json needs "expert_default": "kept|changed": changed when the analysis no longer '
+                "makes the consensus card's recommendation (its decision, size, timing or conditions)")
     mine = {f["id"]: f for f in depth_gate.build_flags(run) if grp == "all" or depth_gate.group(f) == grp}
     for a in ans:
         if not (isinstance(a, dict) and isinstance(a.get("flag"), str)):

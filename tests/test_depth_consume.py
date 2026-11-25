@@ -125,9 +125,20 @@ class AnswerTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def answer(self, text, answers, flags="all", key="analyze:redteam"):
+    def answer(self, text, answers, flags="all", key="analyze:redteam", expert_default="kept"):
+        body = {"answers": answers, **({"expert_default": expert_default} if expert_default is not None else {})}
         return fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": key, "flags": flags},
-                         lambda j: {f"analysis/{j}.md": text, f"depth/answers/{j}.json": {"answers": answers}})
+                         lambda j: {f"analysis/{j}.md": text, f"depth/answers/{j}.json": body})
+
+    def test_the_answer_says_whether_it_kept_the_expert_default(self):  # v1.3: the memo's opening reads it
+        ans = [{"flag": self.flag, "status": "fixed", "note": "a02 now uses c02-002"}]
+        for n, bad in enumerate((None, "", "yes", True), 1):
+            with self.subTest(expert_default=bad):
+                _, ok, why = self.answer("# a02\n" + BEYOND + LOCAL, ans, key=f"e{n}", expert_default=bad)
+                self.assertFalse(ok)
+                self.assertIn('"expert_default": "kept|changed"', why)
+        _, ok, why = self.answer("# a02\n" + BEYOND + LOCAL, ans, key="e9", expert_default="changed")
+        self.assertTrue(ok, why)
 
     def test_full_answer(self):
         ans = [{"flag": self.flag, "status": "fixed", "note": "a02 now uses c02-002"}]
@@ -214,7 +225,7 @@ class NoReconcileAnswerTest(unittest.TestCase):
             def answer(sec, key):
                 return fx.finish(run, "analyze", {"mode": "depth-answer", "key": key, "flags": "local"},
                                  lambda j: {f"analysis/{j}.md": "# a\n## Where local and web evidence disagree\n" + sec,
-                                            f"depth/answers/{j}.json": {"answers": []}})
+                                            f"depth/answers/{j}.json": {"answers": [], "expert_default": "kept"}})
             _, ok, why = answer("c02-002 and c01-001\n", "n1")
             self.assertFalse(ok)
             self.assertIn('say "reconcile not run"', why)

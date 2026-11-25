@@ -224,20 +224,35 @@ def ruling(did, absent=True, material=True, major=False):
     return {"delta": did, "absent": absent, "material": material, "major": major, "why": "stub"}
 
 
-def seed_referee(run, fm, rulings=(), majors=()):
+def referee_inputs(run, fm):
+    """A referee's inputs as depth.py s_referees specs them: M3 reads the consensus card in place of the chain."""
+    if fm == "M3":
+        return [f"depth/cards/{dio.keyed(run).get('depth:consensus')}.json", "depth/delta.json", "depth/selection.json"]
+    return ["depth/chain.json", "depth/delta.json", "depth/selection.json"]
+
+
+def seed_referee(run, fm, rulings=(), majors=(), inputs=None):
     body = {"failure_mode": fm, "majors": list(majors), **({"rulings": list(rulings)} if fm == "M3" else {})}
-    return seed_done(run, "redteam", {"mode": "referee", "failure_mode": fm, "key": f"referee:{fm}"},
+    return seed_done(run, "redteam", {"mode": "referee", "failure_mode": fm, "key": f"referee:{fm}",
+                                      "inputs": referee_inputs(run, fm) if inputs is None else list(inputs)},
                      lambda j: {f"depth/referees/{j}.json": body})
 
 
-def seed_predict(run, did, stated=(False, False, False)):
-    samples = [seed_done(run, "redteam", {"mode": "predict", "key": f"depth:predict:{did}:{n}", "question": "q"},
-                         lambda j: {f"depth/predict/{j}.json": {"question": "q", "answer": "a"}})
+IMPLICATIONS = ["commercial work stays the larger market", "school bids decide the timing"]
+
+
+def seed_predict(run, dids, stated=(False, False, False)):
+    """The three shared predict samples (keys depth:predict:<n>, as gate (d) reads them) and one predict-match job
+    ruling each delta in dids (one ID or a list) against each sample, stated as `stated` says per sample."""
+    dids = [dids] if isinstance(dids, str) else list(dids)
+    samples = [seed_done(run, "redteam", {"mode": "predict", "key": f"depth:predict:{n}", "question": "q"},
+                         lambda j: {f"depth/predict/{j}.json": {"question": "q", "implications": IMPLICATIONS}})
                for n in range(1, len(stated) + 1)]
     seed_done(run, "judge", {"mode": "predict-match", "key": "depth:predict-match",
-                             "pairs": [{"delta": did, "sample": s} for s in samples]},
+                             "pairs": [{"delta": d, "sample": s} for d in dids for s in samples]},
               lambda j: {f"depth/predict-match/{j}.json": {"matches": [
-                  {"delta": did, "sample": s, "stated": st, "quote": "q" if st else ""} for s, st in zip(samples, stated)]}})
+                  {"delta": d, "sample": s, "stated": st, "quote": IMPLICATIONS[0] if st else ""}
+                  for d in dids for s, st in zip(samples, stated)]}})
     return samples
 
 

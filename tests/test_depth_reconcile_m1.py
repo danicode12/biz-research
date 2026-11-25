@@ -82,20 +82,20 @@ class ReconcileM1Test(unittest.TestCase):
         ans = [{"flag": f, "status": "fixed", "note": "a02 leads with the Census total"} for f in sorted(flags)]
         _, ok, why = fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam", "flags": "local"},
                                lambda j: {f"analysis/{j}.md": "## Where local and web evidence disagree\n- c06-001 only\n",
-                                          f"depth/answers/{j}.json": {"answers": ans}})
+                                          f"depth/answers/{j}.json": {"answers": ans, "expert_default": "kept"}})
         self.assertFalse(ok)
         self.assertIn("missing c01-001", why)
         _, ok, why = fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:1",
                                                      "flags": "local"},
                                lambda j: {f"analysis/{j}.md": "## Where local and web evidence disagree\n- c01-001 only\n",
-                                          f"depth/answers/{j}.json": {"answers": ans}})
+                                          f"depth/answers/{j}.json": {"answers": ans, "expert_default": "kept"}})
         self.assertFalse(ok)
         self.assertIn("missing c06-001", why)
         _, ok, why = fx.finish(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:2",
                                                      "flags": "local"},
                                lambda j: {f"analysis/{j}.md": "## Where local and web evidence disagree\n"
                                                               "- c01-001 (Census) wins over c06-001.\n",
-                                          f"depth/answers/{j}.json": {"answers": ans}})
+                                          f"depth/answers/{j}.json": {"answers": ans, "expert_default": "kept"}})
         self.assertTrue(ok, why)
         # the memo line, and the grader
         memo = self.run / "deliverables" / "memo.md"

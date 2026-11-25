@@ -219,9 +219,12 @@ def s_flags(run, keys):
 
 
 def s_referees(run, keys):
+    """M3 reads the consensus card in place of the chain: gate (b) is judged against the expert default written before
+    any delta, never against the chain the deltas came with (depth_gate.m3_on_baseline)."""
     m6 = set(dio.question_types(run)) & {"discovery", "growth", "fundraising", "decision"}
+    base = f"depth/cards/{depth_gate.baseline(run, keys)}.json"
     return [{"mode": "referee", "failure_mode": m, "key": f"referee:{m}", "model": dio.MODEL, "budget": dict(SMALL),
-             "inputs": ["depth/chain.json", "depth/delta.json", "depth/selection.json"]}
+             "inputs": [base if m == "M3" else "depth/chain.json", "depth/delta.json", "depth/selection.json"]}
             for m in ["M3", "M4"] + (["M6"] if m6 else [])]
 
 
@@ -231,21 +234,35 @@ def s_redteam(run, keys):
              "inputs": ["BRIEF.md", "PLAN.md", "depth/chain.json", "depth/delta.json", _latest_analysis(run)]}]
 
 
+def decision_question(run):
+    """What the predict samples are asked: PLAN.md's Frozen question section, else BRIEF.md (both written before any
+    delta). '' when neither has text."""
+    def read(name):
+        try:
+            return (run_dir(run) / name).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+    return (dio.section(read("PLAN.md"), "frozen question") or "").strip() or read("BRIEF.md").strip()
+
+
 def s_predict(run, keys):
-    """Three isolated samples per delta that already passes gate conditions (a)-(c), each given only its question."""
-    questions = {d.get("id"): d.get("question") for d in depth_gate.deltas(run, keys)}
-    out = []
-    for g in depth_gate.gate(run, keys=keys):
-        if all(g["conditions"][k] for k in "abc"):
-            out += [{"mode": "predict", "key": f"depth:predict:{g['id']}:{n}", "question": questions[g["id"]],
-                     "model": dio.MODEL, "budget": dict(SMALL)} for n in (1, 2, 3)]
-    return out
+    """The three shared predict samples (gate (d)), once any delta passes condition (a), whatever (b) and (c) say. Each
+    gets only the decision question and the consensus card, never a delta's question or wording, and lists the
+    implications that would change the decision; predict-match then rules each delta against each list."""
+    if not any(dio.credit_origin(d.get("origin")) for d in depth_gate.deltas(run, keys)):
+        return []
+    q, cons = decision_question(run), depth_gate.baseline(run, keys)
+    return [{"mode": "predict", "key": f"depth:predict:{n}", "question": q, "inputs": [f"depth/cards/{cons}.json"],
+             "model": dio.MODEL, "budget": dict(SMALL)} for n in range(1, depth_gate.PREDICTORS + 1)]
 
 
 def s_predict_match(run, keys):
-    """One job matching every complete predict sample (key depth:predict:<delta>:<n>, as gate (d) reads it)."""
-    pairs = [{"delta": k[len("depth:predict:"):].rsplit(":", 1)[0], "sample": j}
-             for k, j in sorted(dio.complete_keys(run, "depth:predict:", keys).items())]
+    """One job ruling every delta past (a) against every complete predict sample (keys depth:predict:<n>, as gate (d)
+    reads them)."""
+    samples = [keys[f"depth:predict:{n}"] for n in range(1, depth_gate.PREDICTORS + 1)
+               if dio.key_state(run, f"depth:predict:{n}", keys) == "complete"]
+    pairs = [{"delta": d.get("id"), "sample": j} for d in depth_gate.deltas(run, keys)
+             if dio.credit_origin(d.get("origin")) for j in samples]
     return [{"mode": "predict-match", "key": "depth:predict-match", "pairs": pairs}] if pairs else []
 
 
@@ -282,7 +299,7 @@ STEPS = {  # step: (job type, spec builder, predecessor steps) in recipe order (
     "flags": ("collect", s_flags, ("chain",)),
     "referees": ("redteam", s_referees, ("chain",)),
     "redteam": ("redteam", s_redteam, ("chain",)),
-    "predict": ("redteam", s_predict, ("referees",)),
+    "predict": ("redteam", s_predict, ("chain",)),  # needs only (a): independent of the referees' (b) and (c)
     "predict-match": ("judge", s_predict_match, ("predict",)),
     "rederive": ("analyze", s_rederive, ("chain",)),
     "answer": ("analyze", s_answer, ("flags", "redteam", "predict-match", "rederive")),
@@ -356,6 +373,8 @@ def ready(run, step, keys=None):
                 "verify-batches calls until empty")
     if step == "chain" and not depth_rank.select(run, keys):
         return "no depth/selection.json: the rank is below its quorum or unsettled"
+    if step == "predict" and not decision_question(run) and build_specs(run, step, keys):
+        return "no decision question for the predict samples: PLAN.md needs its ## Frozen question section"
     return ""
 
 
@@ -579,6 +598,7 @@ def status(run, today=None):
     psweep = promoted_sweep(run, sw, keys)
     keys = dio.keyed(run)
     h = depth_gate.hits(run, keys)
+    change = depth_gate.recommendation_change(run, keys)
     dio.dump(d / "flags.json", {"flags": depth_gate.build_flags(run, keys)})
     dio.dump(d / "gate.json", {"deltas": depth_gate.gate(run, keys=keys)})
     dio.dump(d / "swap.json", sw)
@@ -589,7 +609,8 @@ def status(run, today=None):
     out = {"quorum": q, "quorum_why": qwhy, "consumption": cons, "void": (d / "void.json").exists(),
            "selection": {"top": sel.get("top"), "slot": sel.get("slot")} if sel else None, "lead": sw.get("lead"),
            "credited": h["credited"],
-           "memo_first_line": None if q == "skipped" else depth_memo.first_line(cons, h["credited"]),
+           "memo_first_line": None if q == "skipped" else depth_memo.first_line(cons, h["credited"], change),
+           "recommendation_change": change,
            "verify_ids": premise_unsent(run, keys),
            "not_run": sorted([k for k, j in keys.items() if k.startswith(NOT_RUN) and dio.job_state(run, j) in depth_gate.FAILED]
                              + (["redteam"] if rt and rt["retry"] == "spent" else [])),

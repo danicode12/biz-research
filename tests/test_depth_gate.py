@@ -38,6 +38,58 @@ def major(target, rank=1, rows=("c02-002",)):
     return {"rank": rank, "target": target, "claim": "stub", "rows": list(rows)}
 
 
+class GateV13Test(unittest.TestCase):
+    """v1.3 gate repairs (D9 failure analysis finding 6): (b) against the consensus card, (d) for every delta past
+    (a), predictors blind to the delta."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        self.cons, (self.th,) = fx.seed_cards(self.run)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_b_counts_only_an_m3_ruling_made_against_the_consensus_card(self):  # D9 d3: the chain absorbed it
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1")],
+                        inputs=["depth/chain.json", "depth/delta.json", "depth/selection.json"])
+        fx.seed_predict(self.run, "d1")
+        g = depth_gate.gate(self.run)[0]
+        self.assertFalse(g["conditions"]["b"])  # judged against the chain the deltas came with: no (b)
+        self.assertFalse(g["credited"])
+
+    def test_b_never_counts_a_ruling_that_also_read_the_chain(self):
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1")],
+                        inputs=fx.referee_inputs(self.run, "M3") + ["depth/chain.json"])
+        self.assertFalse(depth_gate.gate(self.run)[0]["conditions"]["b"])
+
+    def test_b_holds_on_an_m3_ruling_against_the_consensus_card(self):
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
+        self.assertEqual(depth_gate.baseline(self.run), self.cons)
+        self.assertTrue(depth_gate.gate(self.run)[0]["conditions"]["b"])
+
+    def test_d_is_measured_for_a_delta_that_fails_b_and_c(self):  # D9: (d) was false by default for 10 of 11
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1", absent=False, material=False)])
+        fx.seed_predict(self.run, "d1")
+        c = depth_gate.gate(self.run)[0]["conditions"]
+        self.assertEqual((c["a"], c["b"], c["c"], c["d"]), (True, False, False, True))
+
+    def test_d_fails_when_a_shared_sample_lists_the_delta(self):
+        fx.seed_chain(self.run, self.cons, self.th, deltas=[fx.delta("d1", self.th), fx.delta("d2", self.th)])
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1"), fx.ruling("d2")])
+        samples = fx.seed_predict(self.run, ["d1", "d2"])
+        pm = dio.keyed(self.run)["depth:predict-match"]
+        f = dio.load_dict(self.run / "depth" / "predict-match" / f"{pm}.json")
+        f["matches"][0].update(stated=True, quote=fx.IMPLICATIONS[0])  # d1 / the first sample
+        dio.dump(self.run / "depth" / "predict-match" / f"{pm}.json", f)
+        self.assertEqual(len(samples), 3)
+        d = {g["id"]: g["conditions"]["d"] for g in depth_gate.gate(self.run)}
+        self.assertEqual(d, {"d1": False, "d2": True})
+
+
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -148,14 +200,32 @@ class GateTest(unittest.TestCase):
         fx.seed_predict(self.run, "d1")
         self.assertEqual(self.credited(), ["d1"])
 
-    def test_a_row_backed_major_on_the_deltas_card_blocks_credit(self):  # conductor: a card MAJOR blocks its deltas
+    def test_a_card_major_on_the_deltas_premise_rows_blocks_credit(self):  # v1.3 (f): scoped to the premise rows
         fx.seed_chain(self.run, self.cons, self.th)
         fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
-        m6 = fx.seed_referee(self.run, "M6", majors=[major(self.th)])
+        m6 = fx.seed_referee(self.run, "M6", majors=[major(self.th, rows=("c02-003",))])  # d1's premise row
         fx.seed_predict(self.run, "d1")
         self.assertEqual(self.credited(), [])
-        answer(self.run, f"referee:M6:{m6}:1", ["c02-003"])
+        answer(self.run, f"referee:M6:{m6}:1", ["c02-002"])
         self.assertEqual(self.credited(), ["d1"])
+
+    def test_a_card_major_that_names_no_premise_row_does_not_block(self):  # v1.3 (f), D9 d2/d3/d5: reverses the
+        # conductor ruling that a card's MAJORs block all of its deltas
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
+        fx.seed_referee(self.run, "M6", majors=[major(self.th, rows=("c02-002",))])  # not d1's premise (c02-003)
+        fx.seed_predict(self.run, "d1")
+        self.assertEqual(self.credited(), ["d1"])
+
+    def test_a_major_whose_claim_cites_a_premise_row_blocks_credit(self):  # v1.3 (f): rows or claim, any target
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
+        fx.seed_done(self.run, "redteam", {"mode": "depth-redteam", "key": "redteam"},
+                     lambda j: {f"depth/redteam/{j}.json": {"majors": [
+                         {"target": self.cons, "claim": "the survey (C02-003) counts treatments, not revenue",
+                          "rows": ["c02-002"]}]}})
+        fx.seed_predict(self.run, "d1")
+        self.assertEqual(self.credited(), [])
 
     def test_a_row_backed_major_on_another_card_does_not_block(self):
         fx.seed_chain(self.run, self.cons, self.th)

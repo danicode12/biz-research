@@ -10,18 +10,23 @@ import resolve
 from common import run_dir
 
 NOTHING = "this run found nothing beyond the expert default"
+# v1.3 (D9: the pilot was withdrawn, yet the memo opened with NOTHING): zero credits, but the recommendation moved
+CHANGED = ("the depth review (red team, referees or re-derivation) changed the expert default's recommendation, "
+           "with no credited novel departure")
 NOT_CONSUMED = "depth stage not consumed"
 UNSETTLED = ("pending", "retry-due")  # consumption states in which analyze:redteam may still change the credits
 REG_LINE = "supersession and program status not swept"
 DECISION_SECTIONS = ("answer", "key judgments", "summary", "decision", "recommendation")
 
 
-def first_line(consumption, credited):
-    """The statement the memo's opening must carry, or None."""
+def first_line(consumption, credited, change=None):
+    """The statement the memo's opening must carry, or None. change: depth_gate.recommendation_change. NOTHING only
+    when the final recommendation is the consensus card's and nothing was credited; CHANGED when it moved and nothing
+    was credited."""
     if consumption == "not-consumed":
         return NOT_CONSUMED
     if consumption == "consumed" and not credited:
-        return NOTHING
+        return CHANGED if change else NOTHING
     return None
 
 
@@ -39,7 +44,8 @@ def memo_problems(run, memo):
     """[{"kind": "writing" | "unfixable", "note"}]: what the grader must fail. A stage still unsettled (consumption
     pending or retry-due, unless a quorum skipped it) cannot be graded; credited departures argued (tag [delta:<id>]
     with one of its premise rows in the same paragraph) in the Answer or Key judgments; the opening statement (none
-    when a quorum skipped the stage); a losing
+    when a quorum skipped the stage; a recommendation changed with zero credits opens with CHANGED and names the
+    consensus card it replaced); a losing
     reconcile row never cited without one of its pairs' winners; a row above a cap (or in another unit) never cited
     without its bridge; the regulation line."""
     run = run_dir(run)
@@ -55,12 +61,20 @@ def memo_problems(run, memo):
     if cons in UNSETTLED and not skipped:
         out.append({"kind": "unfixable", "note": f"depth stage not settled (consumption {cons}): the memo cannot be "
                     "graded yet"})
-    need = None if skipped else first_line(cons, credited)
+    change = None if skipped else depth_gate.recommendation_change(run, keys)
+    need = None if skipped else first_line(cons, credited, change)
     if need == NOT_CONSUMED and NOT_CONSUMED not in opening:
         out.append({"kind": "unfixable", "note": f'the depth stage was not consumed: the memo opens with "{NOT_CONSUMED}"'})
     if need == NOTHING:
         out.append({"kind": "unfixable", "note": "zero credited departures: the depth check fails"
                     + ("" if NOTHING in opening else f'; the memo opens with "{NOTHING}"')})
+    if need == CHANGED:  # still no credit: a correction of the expert default is not a novel departure
+        out.append({"kind": "unfixable", "note": "zero credited departures: the depth check fails (the review changed "
+                    "the expert default's recommendation: a correction, not a credited departure)"})
+        if CHANGED not in opening or change["from"].lower() not in opening:
+            out.append({"kind": "writing", "note": f'the memo opens with "{CHANGED}" and names the change in that '
+                        f"opening: the expert default's recommendation (card {change['from']}), what replaced it, "
+                        "and the review step that moved it"})
     decision = [p for h, b in secs if h.startswith(DECISION_SECTIONS) for p in _paragraphs(b)]
     premises = {d.get("id"): {x.lower() for x in d.get("premise_rows") or [] if isinstance(x, str)}
                 for d in depth_gate.deltas(run, keys)}  # cited_in_text lowercases
