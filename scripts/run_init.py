@@ -8,6 +8,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import prior
 from common import (DEFAULT_WAVE_CAP, MARKER, MODEL_IDS, ROLE_BY_TYPE, SKILL_DIR, clean_captures, log_event, model_id,
                     research_root, run_dir)
 
@@ -58,12 +59,16 @@ def new_run(slug, root="research", day=None):
 CARRY_DROP = ("STATUS.md", "fit.json", "stop.json", ".lock")  # engine state of the old run, never resumed
 
 
-def carry(new, old):
+def carry(new, old, deep=False, frozen=False):
     """Start an analysis campaign from a finished run. NEW is a clone of OLD (an APFS clone, else a copy), so every
     evidence ID, snapshot, verdict and calc row keeps its identity. OLD's deliverables, analyses, model spec, BRIEF.md
     and PLAN.md move to prior/ folders; a fresh BRIEF.md and PLAN.md are copied in. Old job files stay in jobs/
-    (all done or failed): new_job numbers new jobs from them, so a new c01 never appends to the old evidence/c01.jsonl."""
+    (all done or failed): new_job numbers new jobs from them, so a new c01 never appends to the old evidence/c01.jsonl.
+    deep (a depth run, blueprint §4): also prior.deepen (old engine state to prior/, items prefixed prior:,
+    local/prior-ids.json, the manifest's class P item, the _kb copy); frozen (with deep): stop.json, no collection."""
     old, new = Path(old), Path(new)
+    if frozen and not deep:
+        raise ValueError("--frozen needs --deep")
     if new.exists():
         raise ValueError(f"{new} already exists: carry makes a new run folder")
     if not (old / "ledger.csv").is_file():
@@ -84,8 +89,14 @@ def carry(new, old):
         shutil.copy(SKILL_DIR / "templates" / t, new / t)
     for name in CARRY_DROP:
         (new / name).unlink(missing_ok=True)
+    info = prior.deepen(new, old, frozen) if deep else None
     with (new / "ledger.csv").open(encoding="utf-8") as f:
         rows = max(sum(1 for _ in f) - 1, 0)
+    if deep:
+        log_event(new, "carry", f"carried from {old.name}{' (frozen)' if frozen else ''}: {rows} ledger rows, items "
+                                f"prefixed prior:, old engine state in prior/; prior answer in deliverables/prior/",
+                  next_step="2: plan", mode="deep", **({"frozen": True} if frozen else {}))
+        return {"run": str(new), "from": str(old), "rows": rows, "deep": info}
     log_event(new, "carry", f"carried from {old.name}: {rows} ledger rows; prior answer in deliverables/prior/",
               next_step="analysis-campaign 0.2: brief and plan")
     return {"run": str(new), "from": str(old), "rows": rows}
@@ -200,12 +211,14 @@ def main(argv=None):
     c = sub.add_parser("carry")
     c.add_argument("new")
     c.add_argument("--from", dest="old", required=True)
+    c.add_argument("--deep", action="store_true", help="a depth run: prior items, prior-ids.json, the _kb copy")
+    c.add_argument("--frozen", action="store_true", help="with --deep: the ledger is fixed (stop.json), no collection")
     sub.add_parser("checklist").add_argument("run")
     a = ap.parse_args(argv)
     if a.cmd == "new":
         print(new_run(a.slug, a.root, a.date))
     elif a.cmd == "carry":
-        print(json.dumps(carry(a.new, a.old), indent=2))
+        print(json.dumps(carry(a.new, a.old, a.deep, a.frozen), indent=2))
     else:
         print(json.dumps(write_checklist(a.run), indent=2, ensure_ascii=False))
 
