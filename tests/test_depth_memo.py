@@ -149,7 +149,8 @@ class OpeningTest(unittest.TestCase):
         return depth_memo.memo_problems(self.run, self.run / "deliverables" / "memo.md")
 
     def test_zero_credits_print_the_statement_and_fail_the_check(self):  # T14
-        cons, (th,) = fx.seed_cards(self.run)
+        cons, (th, *_) = fx.seed_cards(self.run, ("else", "defer", "anomaly"))  # every quorum met: the stage ran
+        fx.seed_rank(self.run, [[], []])
         fx.seed_chain(self.run, cons, th)
         fx.seed_referee(self.run, "M3", [fx.ruling("d1", absent=False)])
         fx.seed_done(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"})

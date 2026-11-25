@@ -190,9 +190,8 @@ class MalformedTest(unittest.TestCase):
 
     def test_validate_refuses_a_list_winner(self):
         _, ok, why = fx.finish(self.run, "analyze", {"mode": "reconcile", "key": "analyze:reconcile"}, self.bad)
-        self.assertFalse(ok)
-        self.assertIn("attempt 1: malformed depth output of the analyze reconcile job", why)
-        self.assertIn("unhashable", why)
+        self.assertFalse(ok)  # final review C1: the check reads the IDs as strings, so it names the field
+        self.assertIn("attempt 1: each pair needs id, quantity, rule", why)
 
     def test_mark_done_refuses_a_list_winner(self):
         jid = jobs.new_job(self.run, "analyze", {"mode": "reconcile", "key": "analyze:reconcile"})
@@ -202,7 +201,7 @@ class MalformedTest(unittest.TestCase):
             fx.write(self.run, rel, obj)
         fx.write(self.run, f"jobs/{jid}.result.json", {"status": "complete", "outputs": list(self.bad)})
         out = status.mark_done(self.run)
-        self.assertIn("attempt 1: malformed depth output", out["validated"][jid])
+        self.assertIn("attempt 1: each pair needs id", out["validated"][jid])
         self.assertIsNone(status.inflight(status.waves(self.run)))  # the wave closed
 
     def test_a_hook_is_wrapped_too(self):

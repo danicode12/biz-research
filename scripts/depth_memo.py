@@ -38,7 +38,8 @@ def _paragraphs(body):
 def memo_problems(run, memo):
     """[{"kind": "writing" | "unfixable", "note"}]: what the grader must fail. A stage still unsettled (consumption
     pending or retry-due, unless a quorum skipped it) cannot be graded; credited departures argued (tag [delta:<id>]
-    with one of its premise rows in the same paragraph) in the Answer or Key judgments; the opening statement; a losing
+    with one of its premise rows in the same paragraph) in the Answer or Key judgments; the opening statement (none
+    when a quorum skipped the stage); a losing
     reconcile row never cited without one of its pairs' winners; a row above a cap (or in another unit) never cited
     without its bridge; the regulation line."""
     run = run_dir(run)
@@ -49,10 +50,12 @@ def memo_problems(run, memo):
     cons = depth_gate.consumption(run, keys)
     credited = [g for g in depth_gate.gate(run, keys=keys) if g["credited"]]
     out = []
-    if cons in UNSETTLED and depth_gate.quorum(run, keys)[0] != "skipped":  # a skipped stage runs the baseline red team
+    skipped = depth_gate.quorum(run, keys)[0] == "skipped"  # a skipped stage runs the baseline red team, whose
+    # analysis update (key analyze:redteam, no mode) is no consumption: no depth opening line, no depth credit check
+    if cons in UNSETTLED and not skipped:
         out.append({"kind": "unfixable", "note": f"depth stage not settled (consumption {cons}): the memo cannot be "
                     "graded yet"})
-    need = first_line(cons, credited)
+    need = None if skipped else first_line(cons, credited)
     if need == NOT_CONSUMED and NOT_CONSUMED not in opening:
         out.append({"kind": "unfixable", "note": f'the depth stage was not consumed: the memo opens with "{NOT_CONSUMED}"'})
     if need == NOTHING:
@@ -84,17 +87,19 @@ def memo_problems(run, memo):
                                 f"{'its pair ' if len(ws) == 1 else 'one of its pairs '}{', '.join(ws)}: "
                                 f"{para.strip()[:80]}"})
             for c in rec.get("caps") or []:
-                if c.get("bridge") and c["bridge"] in ids:
+                if not (isinstance(c, dict) and dio.num(c.get("cap"))):  # check_reconcile refuses it; never crash here
                     continue
-                for rid in sorted(ids & set(c.get("applies_to") or [])):
+                if isinstance(c.get("bridge"), str) and c["bridge"].lower() in ids:
+                    continue
+                for rid in sorted(ids & {r.lower() for r in c.get("applies_to") or [] if isinstance(r, str)}):
                     v = dio.value(led, rid)
                     have, want = (led.get(rid) or {}).get("unit"), c.get("unit")
                     if v is not None and depth_gate._unit(have) != depth_gate._unit(want):  # as build_flags' cap-unit
-                        out.append({"kind": "writing", "note": f"{rid} ({v} {have or 'no unit'}) and cap {c['id']} "
+                        out.append({"kind": "writing", "note": f"{rid} ({v} {have or 'no unit'}) and cap {c.get('id')} "
                                     f"({c['cap']} {want or 'no unit'}) are in different units: cite it with its bridge "
                                     f"{c.get('bridge')}"})
                     elif v is not None and v > c["cap"]:
-                        out.append({"kind": "writing", "note": f"{rid} ({v}) is above cap {c['id']} ({c['cap']}) "
+                        out.append({"kind": "writing", "note": f"{rid} ({v}) is above cap {c.get('id')} ({c['cap']}) "
                                     f"without its bridge {c.get('bridge')}"})
     ch = depth_gate.chain(run, keys)
     regulatory = any(isinstance(a, dict) and a.get("regulatory") for c in (ch.get("cards") or {}).values()
@@ -140,7 +145,7 @@ def grade_problem(run, jid):
                 "fix it)")
     want = _redteam_measured(run, dio.keyed(run))
     dep = g.get("depth") if isinstance(g.get("depth"), dict) else {}
-    have = {m.get("cited") for m in dep.get("measured") or [] if isinstance(m, dict)}
+    have = {m["cited"] for m in dep.get("measured") or [] if isinstance(m, dict) and isinstance(m.get("cited"), str)}
     if want - have:
         return ('grade.json "depth": {"measured": [{"cited", "ok", "note"}]} replays every red-team measured line: '
                 f"missing {', '.join(sorted(want - have))}")

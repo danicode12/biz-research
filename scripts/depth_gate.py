@@ -29,6 +29,12 @@ def group(flag):
     return "referee" if o.startswith("referee:") or o in ("redteam", "implied") else "local"
 
 
+def _target(t):
+    """A MAJOR's target as a string: the validators refuse any other type, but a file written over a done job's must
+    never crash a reader (gate() and swap() match targets as set members). None stays None (no target)."""
+    return t if isinstance(t, str) or t is None else str(t)
+
+
 def majors(run, keys=None):
     """Every MAJOR of the complete referees and the depth red team: [{"id", "origin", "target", "claim", "rows"}]."""
     keys = dio.keyed(run) if keys is None else keys
@@ -38,13 +44,13 @@ def majors(run, keys=None):
         for m in f.get("majors") or []:
             if isinstance(m, dict):
                 out.append({"id": f"referee:{f.get('failure_mode')}:{j}:{m.get('rank')}",
-                            "origin": f"referee:{f.get('failure_mode')}", "target": m.get("target"),
+                            "origin": f"referee:{f.get('failure_mode')}", "target": _target(m.get("target")),
                             "claim": str(m.get("claim")), "rows": [r for r in m.get("rows") or [] if isinstance(r, str)]})
     j = keys.get("redteam")
     if j and dio.job_state(run, j) == "complete":
         for n, m in enumerate(dio.load_dict(dio.ddir(run) / "redteam" / f"{j}.json").get("majors") or [], 1):
             if isinstance(m, dict):
-                out.append({"id": f"redteam:{j}:{n}", "origin": "redteam", "target": m.get("target"),
+                out.append({"id": f"redteam:{j}:{n}", "origin": "redteam", "target": _target(m.get("target")),
                             "claim": str(m.get("claim")), "rows": [r for r in m.get("rows") or [] if isinstance(r, str)]})
     return out
 
@@ -117,32 +123,35 @@ def build_flags(run, keys=None):
     if rec.get("status") == "complete" and path and path.exists():
         used = dio.cited_in_text(path.read_text(encoding="utf-8"))
         winners = {p["loser"]: p.get("winner") for p in rec.get("pairs") or []
-                   if isinstance(p, dict) and p.get("rule") != "unresolved"}
+                   if isinstance(p, dict) and p.get("rule") != "unresolved" and isinstance(p.get("loser"), str)}
         for loser in sorted(set(winners) & used):
             flags.append(_flag(f"reconcile:loser:{loser}", "reconcile", "losing-row",
                                f"analysis/{a01}.md uses {loser}, which reconcile ranks below {winners[loser]}", loser,
                                [loser, winners[loser]]))
         for c in rec.get("caps") or []:
-            for rid in sorted(set(c.get("applies_to") or []) & used):
+            if not (isinstance(c, dict) and dio.num(c.get("cap"))):  # check_reconcile refuses it; never crash here
+                continue
+            for rid in sorted({r for r in c.get("applies_to") or [] if isinstance(r, str)} & used):
                 v = dio.value(led, rid)
                 have, want = (led.get(rid) or {}).get("unit"), c.get("unit")
                 if v is not None and _unit(have) != _unit(want):
-                    flags.append(_flag(f"reconcile:cap:{c['id']}:{rid}", "reconcile", "cap-unit",
-                                       f"{rid} ({v} {have or 'no unit'}) and cap {c['id']} ({c['cap']} "
+                    flags.append(_flag(f"reconcile:cap:{c.get('id')}:{rid}", "reconcile", "cap-unit",
+                                       f"{rid} ({v} {have or 'no unit'}) and cap {c.get('id')} ({c['cap']} "
                                        f"{want or 'no unit'}) are in different units: compare them through a calc row "
                                        f"(bridge {c.get('bridge')}) before calling it a breach", rid, [rid, c.get("row")]))
                 elif v is not None and v > c["cap"]:
-                    flags.append(_flag(f"reconcile:cap:{c['id']}:{rid}", "reconcile", "above-cap",
-                                       f"{rid} ({v}) is above cap {c['id']} ({c['cap']}); bridge {c.get('bridge')}",
+                    flags.append(_flag(f"reconcile:cap:{c.get('id')}:{rid}", "reconcile", "above-cap",
+                                       f"{rid} ({v}) is above cap {c.get('id')} ({c['cap']}); bridge {c.get('bridge')}",
                                        rid, [rid, c.get("row")]))
-    for cid, c in sorted((ch.get("cards") or {}).items()):
+    for cid, c in sorted((ch.get("cards") if isinstance(ch.get("cards"), dict) else {}).items()):
         for a in c.get("assumptions") or [] if isinstance(c, dict) else []:
             if isinstance(a, dict) and a.get("load_bearing") is True and a.get("status") == "untested":
                 flags.append(_flag(f"assumption:{cid}:{a.get('id')}", "assumption",
                                    "regulatory" if a.get("regulatory") else "assumption", str(a.get("text")), cid))
     for m in majors(run, keys):
         flags.append(_flag(m["id"], m["origin"], "major", m["claim"], m["target"], m["rows"]))
-    used = {(d.get("source") or {}).get("implied") for d in deltas(run, keys) if isinstance(d.get("source"), dict)}
+    used = {d["source"].get("implied") for d in deltas(run, keys)
+            if isinstance(d.get("source"), dict) and isinstance(d["source"].get("implied"), str)}
     for cid, c in sorted(dio.live_cards(run, keys).items()):
         if c.get("origin") == "implied" and cid not in used:
             flags.append(_flag(f"implied:{cid}", "implied", "implied-unused",
@@ -155,8 +164,8 @@ def m3_rulings(run, keys=None):
     j = keys.get("referee:M3")
     if not j or dio.job_state(run, j) != "complete":
         return {}
-    return {r.get("delta"): r for r in dio.load_dict(dio.ddir(run) / "referees" / f"{j}.json").get("rulings") or []
-            if isinstance(r, dict)}
+    return {r["delta"]: r for r in dio.load_dict(dio.ddir(run) / "referees" / f"{j}.json").get("rulings") or []
+            if isinstance(r, dict) and isinstance(r.get("delta"), str)}
 
 
 def predict_matches(run, keys=None):
@@ -166,7 +175,8 @@ def predict_matches(run, keys=None):
     if not j or dio.job_state(run, j) != "complete":
         return {}
     f = dio.load_dict(dio.ddir(run) / "predict-match" / f"{j}.json")
-    return {(m.get("delta"), m.get("sample")): m.get("stated") for m in f.get("matches") or [] if isinstance(m, dict)}
+    return {(m["delta"], m["sample"]): m.get("stated") for m in f.get("matches") or []
+            if isinstance(m, dict) and isinstance(m.get("delta"), str) and isinstance(m.get("sample"), str)}
 
 
 def gate(run, answers=None, keys=None):

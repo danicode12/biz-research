@@ -334,6 +334,10 @@ def ready(run, step, keys=None):
     if (step in AFTER_CHAIN or any(STEPS.get(p, ("",))[0] == "collect" for p in STEPS[step][2])) and any(
             jobs._spec(run, j).get("type") == "verify" for j in jobs.pending(run)):
         return "verify jobs are pending: run their waves until fit says empty (verify-batches, then --adjudicate)"
+    if step in ("answer", "retry") and (checks := sorted(j for k, j in keys.items() if k.startswith("redteam:")
+                                                          and dio.job_state(run, j) == "pending")):
+        return (f"the red team's evidence checks are pending ({', '.join(checks)}): run their waves and both "
+                "verify-batches calls until empty")
     if step == "chain" and not depth_rank.select(run, keys):
         return "no depth/selection.json: the rank is below its quorum or unsettled"
     return ""
@@ -393,8 +397,9 @@ def fix_lines(run, keys=None):
         return []
     keys = dio.keyed(run) if keys is None else keys
     q, qwhy = depth_gate.quorum(run, keys)
-    return (([SKIPPED.format(why=qwhy)] if q == "skipped" else [])
-            + ([NOT_CONSUMED_FIX] if depth_gate.consumption(run, keys) == "not-consumed" else []))
+    if q == "skipped":  # the baseline red team ran: its analyze:redteam is no consumption of the stage
+        return [SKIPPED.format(why=qwhy)]
+    return [NOT_CONSUMED_FIX] if depth_gate.consumption(run, keys) == "not-consumed" else []
 
 
 def write_hold(run, keys=None):
@@ -471,6 +476,9 @@ def specs(run, step, out=None):
         write_packs(run)
     if step == "rederive":
         write_chain_bare(run, keys)
+    if step in ("answer", "retry"):  # the depth-answer agent reads these: as fresh as the files they derive from
+        dio.dump(dio.ddir(run) / "flags.json", {"flags": depth_gate.build_flags(run, keys)})
+        dio.dump(dio.ddir(run) / "gate.json", {"deltas": depth_gate.gate(run, keys=keys)})
     jtype = STEPS[step][0]
     items = build_specs(run, step, keys)
     path = Path(out) if out else run / "jobs" / f"depth-{step}.jsonl"
@@ -504,7 +512,8 @@ def status(run, today=None):
             and any(dio.key_state(run, x["key"], keys) == "absent" for x in build_specs(run, s, keys))]
     out = {"quorum": q, "quorum_why": qwhy, "consumption": cons, "void": (d / "void.json").exists(),
            "selection": {"top": sel.get("top"), "slot": sel.get("slot")} if sel else None, "lead": sw.get("lead"),
-           "credited": h["credited"], "memo_first_line": depth_memo.first_line(cons, h["credited"]),
+           "credited": h["credited"],
+           "memo_first_line": None if q == "skipped" else depth_memo.first_line(cons, h["credited"]),
            "verify_ids": premise_unsent(run, keys),
            "not_run": sorted(k for k, j in keys.items() if k.startswith(NOT_RUN) and dio.job_state(run, j) in depth_gate.FAILED),
            "fix_list": fix_lines(run, keys), "ready": todo, "write_hold": write_hold(run, keys),
@@ -538,13 +547,60 @@ def check_card(run, cid):
     return out
 
 
+# The files each depth mode's agent writes (depth_cards checks them); any other job: its result.json (a sweep block)
+AGENT_FILES = {"consensus": "depth/cards/{j}.json", "thesis": "depth/cards/{j}.json", "inherited": "depth/cards/{j}.json",
+               "reconcile": "depth/reconcile.json", "extract": "depth/extract.json", "calc": "depth/calc.json",
+               "deepen-rows": "depth/deepen-rows.json", "chain": "depth/chain.json, depth/delta.json",
+               "rederive": "depth/rederive/{j}.json", "depth-rank": "depth/rank/{j}.json",
+               "predict-match": "depth/predict-match/{j}.json", "referee": "depth/referees/{j}.json",
+               "predict": "depth/predict/{j}.json", "depth-redteam": "depth/redteam/{j}.json",
+               "depth-answer": "depth/answers/{j}.json"}
+
+
+def suspects(run):
+    """The complete jobs of this run whose agent files fail their depth checks now (a file written over a done job's,
+    or one a check let through): ["<job> (<files>): <why>"], in job order. What depth.py prints after an error."""
+    run = run_dir(run)
+    out = []
+    for j, s in own_specs(run, strict=False).items():
+        if dio.job_state(run, j) != "complete":
+            continue
+        try:
+            why = depth_cards.problem(run, {**s, "id": j}, jobs._result(run, j) or {})
+        except Exception as e:  # noqa: BLE001 (a diagnostic: it must never raise)
+            why = f"{type(e).__name__}: {e}"
+        if why:
+            m = s.get("mode")
+            files = AGENT_FILES.get(m, "jobs/{j}.result.json") if isinstance(m, str) else "jobs/{j}.result.json"
+            out.append(f"{j} ({files.format(j=j)}): {why}")
+    return out
+
+
+def _error(cmd, run, e):
+    """Exit 1 with `<cmd> error: <type>: <message>` and the agent files at fault, never a traceback (an agent file
+    the checks let through is the likely cause: the conductor fixes the file or reruns its job)."""
+    lines = [f"{cmd} error: {type(e).__name__}: {e}"]
+    try:
+        bad = suspects(run)
+    except Exception:  # noqa: BLE001 (the error itself is still printed)
+        bad = []
+    if bad:
+        lines += ["agent files that fail their checks now (fix the file or rerun its job, then run this again):"]
+        lines += [f"  {b}" for b in bad]
+    sys.exit("\n".join(lines))
+
+
 TYPED_NEEDED = ("researcher", "verifier", "writer", "grader", "gap-finder", "pilot-reviewer", "estimator", "analyst",
                 "red-teamer", "judge", "strategist")
 
 
 def git_tag():
     """The tag the skill checkout sits exactly on, or ''."""
-    r = subprocess.run(["git", "-C", str(SKILL_DIR), "describe", "--tags", "--exact-match"], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["git", "-C", str(SKILL_DIR), "describe", "--tags", "--exact-match"], capture_output=True,
+                           text=True)
+    except OSError:  # git is not installed: the checkout's tag cannot be read, so it is on no tag
+        return ""
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -606,19 +662,28 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "status":
         try:
-            print(json.dumps(status(a.run), indent=2))
-        except ValueError as e:  # an unreadable selection.json (depth_rank.select)
+            out = status(a.run)
+        except ValueError as e:  # an unreadable selection.json (depth_rank.select) names its file
             sys.exit(f"status error: {e}")
+        except Exception as e:  # noqa: BLE001 (Recommendation 3: an error that names the file, never a traceback)
+            _error("status", a.run, e)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
     elif a.cmd == "specs":
         try:
-            print(json.dumps(specs(a.run, a.step, a.out), indent=2))
+            out = specs(a.run, a.step, a.out)
         except ValueError as e:
             sys.exit(f"not ready: {e}")
+        except Exception as e:  # noqa: BLE001
+            _error("specs", a.run, e)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
     elif a.cmd == "packs":
-        print(json.dumps(write_packs(a.run), indent=2))
+        print(json.dumps(write_packs(a.run), indent=2, ensure_ascii=False))
     elif a.cmd == "check":
-        probs = check_card(a.run, a.card)
-        print(json.dumps({"card": a.card, "problems": probs}, indent=2))
+        try:
+            probs = check_card(a.run, a.card)
+        except Exception as e:  # noqa: BLE001
+            _error("check", a.run, e)
+        print(json.dumps({"card": a.card, "problems": probs}, indent=2, ensure_ascii=False))
         sys.exit(1 if probs else 0)
     elif a.cmd == "memo":
         memo = Path(a.memo)
@@ -626,12 +691,15 @@ def main(argv=None):
             memo = run_dir(a.run) / memo  # RUN/deliverables/memo.md, or deliverables/memo.md inside the run
         if not memo.is_file():
             sys.exit(f"memo not found: {a.memo}")
-        probs = depth_memo.memo_problems(a.run, memo)
+        try:
+            probs = depth_memo.memo_problems(a.run, memo)
+        except Exception as e:  # noqa: BLE001
+            _error("memo", a.run, e)
         print(json.dumps({"problems": probs}, indent=2, ensure_ascii=False))
         sys.exit(1 if probs else 0)
     elif a.cmd == "preflight":
         probs = preflight(a.run, a.typed, a.session_model, a.tag)
-        print(json.dumps({"go": not probs, "problems": probs}, indent=2))
+        print(json.dumps({"go": not probs, "problems": probs}, indent=2, ensure_ascii=False))
         sys.exit(1 if probs else 0)
 
 

@@ -75,6 +75,9 @@ def normalize(text):
     """(memo, {paragraph number: [delta IDs]}): without the Method and What-changed sections, the "_Run ..._" line,
     bracketed citations and tags (link text stays), and the sentences that name the depth stage; heading lines and
     list items keep their own lines. Paragraphs are numbered from 1 in the output."""
+    # the run line names the arm folder: drop it before the units are grouped, since _lines merges a prose line
+    # (the depth opening line under it, with no blank line between) into the run line's unit
+    text = "\n".join(line for line in text.split("\n") if not RUN_LINE.fullmatch(line))
     blocks = re.split(r"(?m)^(?=## )", text)
     kept = [b for b in blocks
             if not (b.startswith("## ") and b[3:].split("\n", 1)[0].strip().lower().startswith(STRIP_SECTIONS))]

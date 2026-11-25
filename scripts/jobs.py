@@ -365,12 +365,15 @@ def check_result(run, jid):
                 if gaps:
                     return (f"no verdict line for {', '.join(gaps[:10])}{' and more' if len(gaps) > 10 else ''}: write "
                             "one line per claim and lens (verdict unverified, with the reason, for a lens you could not apply)")
-            depth_mode = job.get("mode") in DEPTH_MODES and flags(run).get("depth") == "v1"
+            # a depth mode is checked by depth_cards under depth v1, or when the conductor gave the job a depth section
+            # (arm B of the pre-trial check runs deepen-rows with no Depth flag); depth_section is never agent-written
+            depth_mode = job.get("mode") in DEPTH_MODES and (flags(run).get("depth") == "v1"
+                                                             or isinstance(job.get("depth_section"), str))
             if job["type"] in ANALYSIS_TYPES and not depth_mode:
                 import analysis_jobs  # here, not at the top: analysis_jobs imports model, which imports merge
                 if why := analysis_jobs.problem(run, job, res):
                     return why
-        import depth_cards  # here, not at the top: it imports cards, merge and packs
+        import depth_cards  # here, not at the top: depth_cards imports jobs (an import cycle)
         if why := depth_cards.problem(run, job, res):
             return why
     return ""

@@ -18,7 +18,9 @@ HOOKS = []  # checks for jobs without a depth mode (a sweep, a discovery a01, a 
 
 def problem(run, job, res):
     run = run_dir(run)
-    if not dio.depth_on(run):  # a no-flag run is the baseline, whatever a job's mode is called
+    # a no-flag run is the baseline, whatever a job's mode is called; the one exception is a job the conductor gave a
+    # depth section (arm B of the pre-trial check): depth_section is conductor-only (jobs.PROPOSAL_FIELDS excludes it)
+    if not (dio.depth_on(run) or isinstance(job.get("depth_section"), str)):
         return ""
     m = job.get("mode")
     t = job["type"]
@@ -29,8 +31,9 @@ def problem(run, job, res):
         for hook in HOOKS:
             if why := hook(run, job, res):
                 return why
-    except (TypeError, KeyError, AttributeError, ValueError) as e:  # an agent file with a field of the wrong type:
-        # refused (it costs an attempt), never raised, since a crash in mark-done would stop the whole run
+    except (TypeError, KeyError, AttributeError, ValueError, IndexError, OSError, RecursionError) as e:
+        # an agent file with a field of the wrong type (or a directory where a file belongs, or nesting too deep to
+        # walk): refused (it costs an attempt), never raised, since a crash in mark-done would stop the whole run
         what = f"the {t} {m} job" if m in jobs.DEPTH_MODES else f"the {t} job"
         return (f"malformed depth output of {what}: {type(e).__name__}: {e} (a field holds the wrong type: an ID "
                 "is a string, a list is a list)")
@@ -77,11 +80,12 @@ def reconcile_problem(run, card):
         return ""
     rows = set(dio.cited(card))
     for p in rec.get("pairs") or []:
-        if (isinstance(p, dict) and p.get("rule") != "unresolved" and p.get("loser") in rows
-                and p.get("winner") not in rows):
+        if (isinstance(p, dict) and p.get("rule") != "unresolved" and _id(p.get("loser")) and p["loser"] in rows
+                and not (_id(p.get("winner")) and p["winner"] in rows)):
             return f"cites losing row {p['loser']} without its pair {p.get('winner')} (depth/reconcile.json)"
-    refuted = {c.get("row") for c in rec.get("claims_check") or [] if isinstance(c, dict) and c.get("verdict") == "refuted"}
-    if card.get("capability_row") in refuted:
+    refuted = {c["row"] for c in rec.get("claims_check") or []
+               if isinstance(c, dict) and _id(c.get("row")) and c.get("verdict") == "refuted"}
+    if _id(card.get("capability_row")) and card["capability_row"] in refuted:
         ov = card.get("overturning_row")
         if not (isinstance(ov, str) and ov and ov not in refuted):
             return (f"capability_row {card['capability_row']} is refuted by a claims-check verdict: cite the "
@@ -214,22 +218,30 @@ def check_reconcile(run, job, res):
     if not isinstance(pairs, list):
         return "pairs must be a list (empty when local and web rows never disagree)"
     for p in pairs:
-        if not (isinstance(p, dict) and dio.filled(p.get("id")) and dio.filled(p.get("quantity"))
-                and p.get("rule") in RULES and p.get("winner") in led and p.get("loser") in led):
+        if not (isinstance(p, dict) and _id(p.get("id")) and dio.filled(p.get("quantity"))
+                and p.get("rule") in RULES and _id(p.get("winner")) and p["winner"] in led
+                and _id(p.get("loser")) and p["loser"] in led):
             return f"each pair needs id, quantity, rule ({'|'.join(RULES)}), and winner and loser rows in the ledger"
         if p["rule"] == "unresolved" and not dio.filled(p.get("settle")):
             return f"pair {p['id']} is unresolved: say what would settle it (settle)"
         if p["rule"] != "unresolved" and not dio.filled(p.get("why")):
             return f"pair {p['id']}: say why the winner wins (why)"
     want = sorted({p["loser"] for p in pairs if p["rule"] != "unresolved"})
-    if sorted(rec.get("losing") or []) != want:
+    losing = rec.get("losing") or []
+    if not _ids(losing) or sorted(losing) != want:
         return f"losing must list exactly the resolved pairs' losers: {want}"
     for c in rec.get("caps") or []:
-        if not (isinstance(c, dict) and dio.filled(c.get("id")) and dio.num(c.get("cap")) and c.get("row") in led
-                and isinstance(c.get("applies_to"), list)):
-            return "each cap needs id, a numeric cap, its row and applies_to (the rows it caps)"
+        # IDs are ledger IDs, as written in the ledger: build_flags and depth_memo match them as set members against
+        # the lowercased IDs a text cites, so a list, a dict or another case would crash them or disable the cap
+        if not (isinstance(c, dict) and _id(c.get("id")) and dio.num(c.get("cap")) and _id(c.get("row"))
+                and c["row"] in led and _ids(c.get("applies_to"))
+                and all(r in led for r in c["applies_to"])):
+            return "each cap needs id, a numeric cap, its row and applies_to (the ledger rows it caps)"
+        if c.get("bridge") is not None and not (_id(c["bridge"]) and c["bridge"] in led):
+            return f"cap {c['id']}: bridge is the ledger ID of its calc row (or absent)"
     for c in rec.get("claims_check") or []:
-        if not (isinstance(c, dict) and c.get("row") in led and c.get("verdict") in ("supported", "refuted", "unclear")):
+        if not (isinstance(c, dict) and _id(c.get("row")) and c["row"] in led
+                and c.get("verdict") in ("supported", "refuted", "unclear")):
             return "each claims_check entry needs a ledger row and a verdict (supported|refuted|unclear)"
     text = md.read_text(encoding="utf-8")
     miss = [i for p in pairs for i in (p["winner"], p["loser"]) if i not in text]
@@ -285,7 +297,7 @@ def check_deepen(run, job, res):
         return 'write depth/deepen-rows.json: {"origin": "deepen:rows", "implications": [5, ranked], "implied": [...]}'
     led = dio.ledger(run)
     for i in imps:
-        if not (isinstance(i, dict) and dio.filled(i.get("id")) and dio.filled(i.get("claim"))
+        if not (isinstance(i, dict) and _id(i.get("id")) and dio.filled(i.get("claim"))
                 and dio.filled(i.get("decision_effect")) and isinstance(i.get("rows"), list) and len(i["rows"]) >= 2
                 and all(dio.usable(led, r) for r in i["rows"])):
             return "each implication needs id, claim, decision_effect and at least two usable rows (it is cross-row)"
@@ -328,7 +340,7 @@ def check_chain(run, job, res):
         if not isinstance(c.get("assumptions"), list):
             return f"{cid}: assumptions must be a list (each supplied assumption)"
         for a in c["assumptions"]:
-            if not (isinstance(a, dict) and dio.filled(a.get("id")) and dio.filled(a.get("text"))
+            if not (isinstance(a, dict) and _id(a.get("id")) and dio.filled(a.get("text"))
                     and dio.filled(a.get("falsifier")) and a.get("status") in ASSUMPTION_STATUS
                     and isinstance(a.get("load_bearing"), bool) and isinstance(a.get("regulatory"), bool)):
                 return (f"{cid}: each assumption needs id, text, falsifier, status ({'|'.join(ASSUMPTION_STATUS)}), "
@@ -342,8 +354,8 @@ def check_chain(run, job, res):
     deltas = dio.load_dict(dio.ddir(run) / "delta.json").get("deltas")
     if not isinstance(deltas, list):
         return 'write depth/delta.json: {"deltas": [...]} (empty when no chain departs from the consensus chain)'
-    imps = {i.get("id") for i in dio.load_dict(dio.ddir(run) / "deepen-rows.json").get("implications") or []
-            if isinstance(i, dict)}
+    imps = {i["id"] for i in dio.load_dict(dio.ddir(run) / "deepen-rows.json").get("implications") or []
+            if isinstance(i, dict) and _id(i.get("id"))}
     seen = set()
     for d in deltas:
         if not (isinstance(d, dict) and re.fullmatch(r"d\d+", str(d.get("id") or "")) and d["id"] not in seen):
@@ -352,6 +364,8 @@ def check_chain(run, job, res):
         if d.get("card") not in got or d["card"] == sel.get("consensus"):
             return f"{d['id']}: card must be a selected non-consensus card"
         src = d.get("source") if isinstance(d.get("source"), dict) else {}
+        if any(src.get(k) is not None and not _id(src[k]) for k in ("implied", "implication")):
+            return f"{d['id']}: source.implied and source.implication are IDs (strings)"
         origin = ("implied" if (cards.get(src.get("implied")) or {}).get("origin") == "implied"
                   else "deepen:rows" if src.get("implication") in imps else got[d["card"]].get("origin"))
         if d.get("origin") != origin:
@@ -385,11 +399,11 @@ def check_rederive(run, job, res):
     if p1.stat().st_mtime_ns > p2.stat().st_mtime_ns:
         return "phase 1 (your own recommendation) must be written before phase 2 (the re-proofs)"
     if not (dio.filled(a.get("recommendation")) and dio.num(a.get("probability")) and 0 <= a["probability"] <= 100
-            and (a.get("card") is None or a.get("card") in dio.live_cards(run))):
+            and (a.get("card") is None or (_id(a["card"]) and a["card"] in dio.live_cards(run)))):
         return "phase 1 needs recommendation, card (a card ID or null) and probability (0-100)"
     bare = dio.load_dict(dio.ddir(run) / "chain-bare.json").get("statements") or []
     want = {s["id"] for s in bare if isinstance(s, dict) and isinstance(s.get("id"), str)}
-    got = {r.get("id"): r for r in b.get("reproofs") or [] if isinstance(r, dict)}
+    got = {r["id"]: r for r in b.get("reproofs") or [] if isinstance(r, dict) and _id(r.get("id"))}
     if want - set(got):
         return f"re-prove every statement in depth/chain-bare.json: missing {', '.join(sorted(want - set(got))[:5])}"
     if any(not isinstance(r.get("proved"), bool) or not dio.filled(r.get("why")) for r in got.values()):
@@ -422,6 +436,12 @@ MEASURED = re.compile(r"^measured:\s*[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$")
 def _ids(x):
     """A list of row IDs (strings)."""
     return isinstance(x, list) and all(isinstance(r, str) for r in x)
+
+
+def _id(x):
+    """An agent-written ID that code later uses as a set member or dict key: a non-empty string (never dio.filled,
+    which accepts lists and dicts)."""
+    return isinstance(x, str) and bool(x.strip())
 
 
 def _funds_problem(cid, v, led):
@@ -538,7 +558,8 @@ def check_rank(run, job, res):
 
 def check_predict_match(run, job, res):
     f = dio.load_dict(dio.ddir(run) / "predict-match" / f"{job['id']}.json")
-    got = {(m.get("delta"), m.get("sample")): m for m in f.get("matches") or [] if isinstance(m, dict)}
+    got = {(m["delta"], m["sample"]): m for m in f.get("matches") or []
+           if isinstance(m, dict) and _id(m.get("delta")) and _id(m.get("sample"))}
     want = [(p.get("delta"), p.get("sample")) for p in job.get("pairs") or [] if isinstance(p, dict)]
     miss = [f"{d}/{s}" for d, s in want if (d, s) not in got]
     if miss:
@@ -560,11 +581,11 @@ def check_referee(run, job, res):
     if not (isinstance(majors, list) and len(majors) <= 3):
         return "majors: at most three, ranked"
     for n, m in enumerate(majors, 1):
-        if not (isinstance(m, dict) and type(m.get("rank")) is int and m["rank"] == n and dio.filled(m.get("target"))
+        if not (isinstance(m, dict) and type(m.get("rank")) is int and m["rank"] == n and _id(m.get("target"))
                 and dio.filled(m.get("claim")) and _ids(m.get("rows"))):
             return "each major needs rank (1, 2, 3 in order), target (a card or delta ID), claim and rows (row IDs)"
     if fm == "M3":
-        rulings = {r.get("delta"): r for r in f.get("rulings") or [] if isinstance(r, dict)}
+        rulings = {r["delta"]: r for r in f.get("rulings") or [] if isinstance(r, dict) and _id(r.get("delta"))}
         for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []:
             if isinstance(d, dict) and dio.credit_origin(d.get("origin")):
                 r = rulings.get(d.get("id")) or {}
@@ -596,11 +617,11 @@ def check_depth_redteam(run, job, res):
             isinstance(p, dict) and dio.filled(p.get("line")) and isinstance(p.get("separates"), bool) for p in f["power"])):
         return "power lists each load-bearing number and gate: line, and separates (true|false)"
     if not (isinstance(f.get("measured"), list) and all(
-            isinstance(m, dict) and dio.filled(m.get("cited")) and MEASURED.match(str(m.get("line") or ""))
+            isinstance(m, dict) and _id(m.get("cited")) and MEASURED.match(str(m.get("line") or ""))
             and isinstance(m.get("mismatch"), bool) for m in f["measured"])):
         return "measured lists each cited study: cited, line 'measured: role / task / population / model / n', mismatch"
     if not (isinstance(f.get("majors"), list) and all(
-            isinstance(m, dict) and dio.filled(m.get("target")) and dio.filled(m.get("claim"))
+            isinstance(m, dict) and _id(m.get("target")) and dio.filled(m.get("claim"))
             and _ids(m.get("rows")) for m in f["majors"])):
         return "majors lists each finding against a card or delta: target, claim, rows (row IDs)"
     return ""
