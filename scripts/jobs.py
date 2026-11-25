@@ -546,19 +546,22 @@ def admit(run, fid, accept):
     return out
 
 
-# keys whose jobs' rows are load-bearing: red-team, analyst-gap, fix and campaign gap checks, and the depth stage's
-# screens, second sweeps, local-note URLs and assumption flags (implied cards' screens are screen: jobs too)
-CHECK_PREFIXES = ("redteam:", "analyst:", "fix:", "gap:", "screen:", "sweep2:", "local:", "flag:")
+# keys whose jobs' rows are load-bearing: red-team, analyst-gap, fix and campaign gap checks, and, under `depth: v1`
+# only, the depth stage's screens, second sweeps, local-note URLs and assumption flags (implied cards' screens are
+# screen: jobs too); a run with no Depth flag keeps the baseline's four
+BASE_CHECK_PREFIXES = ("redteam:", "analyst:", "fix:", "gap:")
+CHECK_PREFIXES = BASE_CHECK_PREFIXES + ("screen:", "sweep2:", "local:", "flag:")
 
 
 def built_on(run, led):
     """Evidence rows numbers stand on, wherever their item: every input of an INFERENCE row (calc or estimate; an
     INFERENCE input is itself walked, as it is a ledger row too) and every analysis/model.json input. Plus every row
     of a red-team check, analyst-gap, fix or campaign gap job (key "redteam:...", "analyst:...", "fix:..." or "gap:..."),
-    which the analysis or the memo asked for, and of the depth stage's own checks (the rest of CHECK_PREFIXES). In a
+    which the analysis or the memo asked for, and under depth v1 of the depth stage's own checks (CHECK_PREFIXES). In a
     deep carry, prior calc rows and prior check jobs are no roots: a prior row is load-bearing only when a new number
     stands on it or the conductor passes it as `extra`."""
     prows, pjobs = prior_rows(run), prior_jobs(run)  # a deep carry's own numbers and checks are not this run's
+    prefixes = CHECK_PREFIXES if flags(run).get("depth") == "v1" else BASE_CHECK_PREFIXES
     ids = [i for rid, r in led.items() if r.get("type") == "INFERENCE" and rid not in prows
            for i in (r.get("inputs") or "").split(",") if i]
     if prows:  # a new number built on a prior calc row stands on that row's inputs too
@@ -576,7 +579,7 @@ def built_on(run, led):
     except (OSError, ValueError, AttributeError):
         pass
     checks = {j for j in all_ids(run) if j not in pjobs
-              and str(_spec(run, j).get("key") or "").startswith(CHECK_PREFIXES)}
+              and str(_spec(run, j).get("key") or "").startswith(prefixes)}
     ids += [rid for rid, r in led.items() if r.get("job") in checks]
     return [i for i in dict.fromkeys(ids) if (led.get(i) or {}).get("type") != "INFERENCE"
             and (led.get(i) or {}).get("state", "found") == "found"]  # a lookup that found nothing has no claim
@@ -586,7 +589,9 @@ def verify_history(run, adjudicate=False):
     """(sent, misses): the claims some verify job (adjudicate: adjudicator job) holds or held, and for each claim how
     many such jobs failed, ended blocked, or (adjudicators) finished without ruling on it. A deep carry's prior verify
     job that failed or ended blocked (prior.deepen fails the ones still pending) is no miss of this run: its claims can
-    still be batched, so a cited prior row (prior.py cited, then verify-batches --ids) is never blocked by the carry."""
+    still be batched, so a cited prior row (prior.py cited, then verify-batches --ids) is never blocked by the carry.
+    A prior adjudicator that finished but abstained still counts, so an adjudication the source run closed stays
+    closed."""
     seen, misses, prior = set(), {}, prior_jobs(run)
     for j in all_ids(run):
         s = _spec(run, j)
@@ -599,7 +604,7 @@ def verify_history(run, adjudicate=False):
                   if isinstance(v, dict) and v.get("verdict") in SEVERITY} if adjudicate and res is not None else None)
         for c in s.get("claims") or []:
             if missed or (ruled is not None and c not in ruled):
-                if j not in prior:
+                if not (missed and j in prior):
                     misses[c] = misses.get(c, 0) + 1
             else:
                 seen.add(c)

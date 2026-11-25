@@ -30,6 +30,29 @@ class PriorVerifyMissTest(unittest.TestCase):
             made = jobs.verify_batches(run, extra=["c03-001"])
             self.assertEqual([jobs._spec(run, j)["claims"] for j in made], [["c03-001"]])
 
+    def test_a_prior_job_that_ended_blocked_is_no_miss(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            v = fx.seed_done(run, "verify", {"claims": ["c01-002"], "lenses": ["refetch"]}, status="blocked")
+            self.assertEqual(jobs.verify_history(run)[1], {"c01-002": 1})  # this run's own: a miss
+            fx.write(run, "local/prior-ids.json", {"source": "old", "rows": ["c01-001", "c01-002", "c01-003"],
+                                                   "jobs": ["c01", v]})
+            self.assertEqual(jobs.verify_history(run)[1], {})
+
+    def test_prior_adjudicators_failures_are_no_miss_but_their_abstentions_still_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            spec = {"claims": ["c01-002"], "lenses": ["adjudicate"]}
+            failed = [jobs.new_job(run, "verify", spec) for _ in range(2)]
+            for j in failed:
+                jobs.fail(run, j, "stub")
+            abstained = [fx.seed_done(run, "verify", spec, lambda j: {f"verification/{j}.verdicts.jsonl": json.dumps(
+                {"id": "c01-002", "verdict": "unverified", "lens": "adjudicate"}) + "\n"}) for _ in range(2)]
+            fx.write(run, "local/prior-ids.json", {"source": "old", "rows": ["c01-001", "c01-002", "c01-003"],
+                                                   "jobs": ["c01", *failed, *abstained]})
+            self.assertEqual(jobs.verify_history(run, True)[1], {"c01-002": 2})  # the two abstentions only
+            self.assertIn("c01-002", jobs.adjudication_over(run))  # adjudication stays closed
+
     def test_this_runs_own_misses_still_count(self):
         with tempfile.TemporaryDirectory() as d:
             run = fx.make_run(d)

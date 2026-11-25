@@ -646,7 +646,8 @@ def check_answer(run, job, res):
     'Beyond the expert default' (one entry per credited delta), 'all' and 'local' write 'Where local and web evidence
     disagree' (both rows of every reconcile pair). Each answer has the shape depth_gate.rejected reads: an object with
     a string flag ID and, when it has rows, a list of row IDs; a rejection counts only as depth_gate.rejected counts
-    it (a usable row other than the flag's own rows), so mark-done accepts no rejection the gate and the swap ignore."""
+    it (a usable row other than the flag's own rows), so mark-done accepts no rejection the gate and the swap ignore.
+    An answer to a flag outside the job's group is refused: each half answers only its own flags."""
     import depth_gate
     jid, grp = job["id"], job.get("flags", "all")
     if grp not in ANSWER_GROUPS:
@@ -655,25 +656,26 @@ def check_answer(run, job, res):
     ans = dio.load_dict(dio.ddir(run) / "answers" / f"{jid}.json").get("answers")
     if not md.exists() or not isinstance(ans, list):
         return f"write analysis/{jid}.md and depth/answers/{jid}.json"
+    mine = {f["id"]: f for f in depth_gate.build_flags(run) if grp == "all" or depth_gate.group(f) == grp}
     for a in ans:
         if not (isinstance(a, dict) and isinstance(a.get("flag"), str)):
             return 'each answer is an object: {"flag" (its ID, a string), "status": "fixed|rejected", "rows", "note"}'
         if "rows" in a and not _ids(a["rows"]):
             return f"answer {a['flag']}: rows is a list of row IDs (strings)"
+        if a["flag"] not in mine:  # a half never answers the other half's flags (the merged answers would mix)
+            return f"answer {a['flag']} is not a flag of this job's group"
     led = dio.ledger(run)
     by = {a["flag"]: a for a in ans}
-    for f in depth_gate.build_flags(run):
-        if grp != "all" and depth_gate.group(f) != grp:
-            continue
-        a = by.get(f["id"])
+    for fid, f in mine.items():  # every answer is one of these, so every rejection passes depth_gate.rejected
+        a = by.get(fid)
         if not (a and a.get("status") in ("fixed", "rejected")):
-            return f"answer flag {f['id']}: fixed (a number or card moved) or rejected with a row"
-        if a["status"] == "rejected" and not depth_gate.rejected(by, f["id"], led, f["rows"]):
+            return f"answer flag {fid}: fixed (a number or card moved) or rejected with a row"
+        if a["status"] == "rejected" and not depth_gate.rejected(by, fid, led, f["rows"]):
             own = [r for r in f["rows"] if isinstance(r, str)]
-            return (f"flag {f['id']} is rejected: cite the usable row that rejects it"
+            return (f"flag {fid} is rejected: cite the usable row that rejects it"
                     + (f" (not one of the flag's own rows: {', '.join(own)})" if own else ""))
         if a["status"] == "fixed" and not dio.filled(a.get("note")):
-            return f"flag {f['id']} is fixed: say what moved (note)"
+            return f"flag {fid} is fixed: say what moved (note)"
     text = md.read_text(encoding="utf-8")
     if grp in ("all", "referee"):
         sec = dio.section(text, "beyond the expert default")

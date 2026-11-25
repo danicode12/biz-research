@@ -1,5 +1,6 @@
 """Consuming the stage (D5 swap and quorums, D7 analyze:redteam, D8 engine hooks): the swap rule, quorums, the split
 retry and the void (T13), the analyze:redteam sections (T11), the void hold on the writer, and built_on prefixes."""
+import json
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ import depth_fixture as fx
 import depth_gate
 import depth_io as dio
 import jobs
+import merge
 import resolve
 
 REC = {"status": "complete", "pairs": [{"id": "P1", "quantity": "commercial termite work 2025", "rule": "market",
@@ -133,16 +135,21 @@ class AnswerTest(unittest.TestCase):
 
     def test_refusals(self):
         _, ok, why = self.answer("# a02\n" + BEYOND + LOCAL, [], key="k1")
+        self.assertFalse(ok)
         self.assertIn(f"answer flag {self.flag}", why)
         rej = [{"flag": self.flag, "status": "rejected", "rows": []}]
         _, ok, why = self.answer("# a02\n" + BEYOND + LOCAL, rej, key="k2")
+        self.assertFalse(ok)
         self.assertIn("cite the usable row that rejects it", why)
         ans = [{"flag": self.flag, "status": "fixed", "note": "moved"}]
         _, ok, why = self.answer("# a02\n" + LOCAL, ans, key="k3")
+        self.assertFalse(ok)
         self.assertIn("Beyond the expert default", why)
         _, ok, why = self.answer("# a02\n## Beyond the expert default\nnothing\n" + LOCAL, ans, key="k4")
+        self.assertFalse(ok)
         self.assertIn("missing d1", why)
         _, ok, why = self.answer("# a02\n" + BEYOND + "## Where local and web evidence disagree\nc02-002\n", ans, key="k5")
+        self.assertFalse(ok)
         self.assertIn("missing c01-001", why)
 
     def test_answers_have_the_shape_the_gate_reads(self):  # depth_gate.rejected: a dict, rows a list of row IDs
@@ -169,6 +176,25 @@ class AnswerTest(unittest.TestCase):
                                                                       "rows": ["c02-002", "c02-003"]}], key="o2")
         self.assertTrue(ok, why)
 
+    def test_a_bad_flags_value_is_refused(self):
+        _, ok, why = self.answer("# a02\n" + BEYOND + LOCAL, [], flags="both", key="b1")
+        self.assertFalse(ok)
+        self.assertIn("spec flags is one of all, referee, local", why)
+
+    def test_a_half_answers_only_its_own_groups_flags(self):  # a local half never rejects a referee MAJOR
+        m4 = fx.seed_referee(self.run, "M4", majors=[{"rank": 1, "target": self.th, "claim": "one survey",
+                                                      "rows": ["c02-002"]}])
+        fid = f"referee:M4:{m4}:1"
+        fixed = {"flag": self.flag, "status": "fixed", "note": "moved"}
+        for n, rows in enumerate((["c02-002"], ["c02-003"])):  # an own-row rejection, then one the gate would count
+            _, ok, why = self.answer("# a\n" + LOCAL, [fixed, {"flag": fid, "status": "rejected", "rows": rows}],
+                                     flags="local", key=f"analyze:redteam:retry:{n + 1}")
+            self.assertFalse(ok)
+            self.assertIn(f"answer {fid} is not a flag of this job's group", why)
+        _, ok, why = self.answer("# a\n" + LOCAL, [fixed, {"flag": "redteam:x:9", "status": "fixed", "note": "n"}],
+                                 key="u1")
+        self.assertIn("answer redteam:x:9 is not a flag of this job's group", why)
+
     def test_split_halves(self):  # T13: (referee and red-team flags) and (reconcile, rederive, assumption flags)
         _, ok, why = self.answer("# a\n" + BEYOND, [], flags="referee", key="analyze:redteam:retry:1")
         self.assertTrue(ok, why)
@@ -177,12 +203,61 @@ class AnswerTest(unittest.TestCase):
         self.assertTrue(ok, why)
 
 
-class BuiltOnTest(unittest.TestCase):
-    def test_screen_rows_are_load_bearing(self):  # D8 built_on prefixes
+class NoReconcileAnswerTest(unittest.TestCase):
+    def test_the_local_section_says_reconcile_not_run(self):
         with tempfile.TemporaryDirectory() as d:
             run = fx.make_run(d)
-            s = fx.seed_screen(run, "j01", "a", rows=["spend"])
-            self.assertIn(f"{s}-001", jobs.built_on(run, resolve.load_ledger(run)))
+            fx.credited_stage(run)
+            fx.seed_a01(run)
+
+            def answer(sec, key):
+                return fx.finish(run, "analyze", {"mode": "depth-answer", "key": key, "flags": "local"},
+                                 lambda j: {f"analysis/{j}.md": "# a\n## Where local and web evidence disagree\n" + sec,
+                                            f"depth/answers/{j}.json": {"answers": []}})
+            _, ok, why = answer("c02-002 and c01-001\n", "n1")
+            self.assertFalse(ok)
+            self.assertIn('say "reconcile not run"', why)
+            _, ok, why = answer("Reconcile not run.\n", "n2")
+            self.assertTrue(ok, why)
+
+
+class BuiltOnTest(unittest.TestCase):
+    """D8 built_on prefixes: under depth, the depth stage's screens, second sweeps, local-note URLs and assumption flags
+    are load-bearing; in a run with no Depth flag they are not (the baseline)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def keyed_row(self, jid, key):
+        r = fx.row(f"{jid}-001", *fx.SCREEN_ROWS["spend"], "s")
+        fx.write(self.run, f"evidence/{jid}.jsonl", json.dumps(r) + "\n")
+        fx.write(self.run, f"jobs/{jid}.json", {"id": jid, "type": "collect", "key": key})
+        fx.write(self.run, f"jobs/{jid}.done", jobs.spec_hash(self.run, jid))
+        merge.merge(self.run)
+        return f"{jid}-001"
+
+    def built_on(self):
+        return jobs.built_on(self.run, resolve.load_ledger(self.run))
+
+    def test_screen_rows_are_load_bearing(self):
+        s = fx.seed_screen(self.run, "j01", "a", rows=["spend"])
+        self.assertIn(f"{s}-001", self.built_on())
+
+    def test_each_depth_prefix_is_load_bearing_under_depth(self):
+        rows = [self.keyed_row(j, k) for j, k in (("c05", "screen:j01:b"), ("c06", "sweep2:j01"),
+                                                  ("c07", "local:3f2a9c"), ("c08", "flag:assumption:j01:A1"))]
+        self.assertEqual([r for r in rows if r not in self.built_on()], [])
+
+    def test_no_depth_flag_keeps_the_baseline_prefixes(self):
+        fx.write(self.run, "plan.json", {"tier": "deep", "wave_cap": 8, "gap_cap": 40})
+        local, screen = self.keyed_row("c05", "local:3f2a9c"), self.keyed_row("c06", "screen:j01:a")
+        gap = self.keyed_row("c07", "gap:K03")
+        on = self.built_on()
+        self.assertEqual((local in on, screen in on, gap in on), (False, False, True))
 
 
 if __name__ == "__main__":
