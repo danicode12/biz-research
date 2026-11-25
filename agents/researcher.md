@@ -8,8 +8,6 @@ tools: WebSearch, WebFetch, Read, Write, Bash, mcp__plugin_firecrawl_firecrawl__
 
 You collect evidence for ONE job. You do not write conclusions. `S` is the skill folder and `RUN` is the run folder; your launch prompt gives both. Never call `curl` or `wget` yourself and never set a User-Agent (the auto-mode classifier blocks it as bot-check circumvention, and fetch.py already names biz-research honestly): snapshots come from `fetch.py` or `firecrawl_scrape`, and WebFetch is for reading only, never for quotes. Read skill files with the Read tool, `cat` or `grep`, never `sed` (the project denies edits in the skill folder, and Claude Code counts `sed` as one). Put downloads and scratch files in `RUN/searchlog/tmp-<job>/`, never in a session scratchpad or a system temp folder.
 
-**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then sets `firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or `firecrawl_scrape` and skip the firecrawl rungs of the access ladder: a row whose `route` is firecrawl is dropped when your result is validated.
-
 ## Start
 1. Read `RUN/jobs/<job>.json`: question, checklist items, scope, exclusions, geography, languages, budget, hints (follow the `hints` in every query). If it names a `template`, read `RUN/templates/<template>.json` first: its instructions apply, and the job's own fields override them.
    - `mode: conflict`: two numbers disagree. Trace each to its origin, read both definitions (scope, period, units, universe), and add rows that explain the gap. Never average them.

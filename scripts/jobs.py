@@ -65,6 +65,8 @@ def set_template(run, name, body):
     body = {k: v for k, v in body.items() if k not in ("name", "version")}
     if body.get("type") not in LETTERS:
         raise ValueError(f"a template needs a job type: one of {sorted(LETTERS)}")
+    if body["type"] in FIRECRAWL_TYPES and flags(run)["firecrawl"] == "off":  # P3: every edit keeps the off settings
+        body = firecrawl_off(run, body["type"], body)
     d = run_dir(run) / "templates"
     d.mkdir(parents=True, exist_ok=True)
     cur = template(run, name)
@@ -113,15 +115,19 @@ def job_role(jtype, spec):
 
 
 def firecrawl_off(run, jtype, spec):
-    """The spec with Firecrawl budgets 0 and FIRECRAWL_OFF_HINT in its hints. A template instance starts from its
-    template's budget and hints, since the instance's own fields replace the template's."""
-    tpl = (template(run, spec["template"]) or {}) if spec.get("template") else {}
-    budget = spec.get("budget") if isinstance(spec.get("budget"), dict) else tpl.get("budget")
-    budget = budget if isinstance(budget, dict) else DEFAULT_BUDGET.get(jtype, {})
-    hints = spec.get("hints") if isinstance(spec.get("hints"), list) else tpl.get("hints")
-    hints = [h for h in hints if isinstance(h, str)] if isinstance(hints, list) else []
-    return {**spec, "budget": {**budget, "firecrawl_searches": 0, "firecrawl_scrapes": 0},
-            "hints": hints + ([] if FIRECRAWL_OFF_HINT in hints else [FIRECRAWL_OFF_HINT])}
+    """The spec (or template body) with FIRECRAWL_OFF_HINT in its hints and its budget's Firecrawl keys at 0 (its other
+    keys kept); a spec of a type with a DEFAULT_BUDGET and no budget of its own gets that default. A template instance
+    gets the off settings only on the hints or budget it overrides: the rest it reads from its template, which
+    set_template keeps off, so a template edit (a pilot review) still reaches every instance."""
+    out, own = dict(spec), not spec.get("template")
+    if isinstance(spec.get("budget"), dict):
+        out["budget"] = {**spec["budget"], "firecrawl_searches": 0, "firecrawl_scrapes": 0}
+    elif own and jtype in DEFAULT_BUDGET:
+        out["budget"] = {**DEFAULT_BUDGET[jtype], "firecrawl_searches": 0, "firecrawl_scrapes": 0}
+    if own or "hints" in spec:
+        hints = [h for h in spec["hints"] if isinstance(h, str)] if isinstance(spec.get("hints"), list) else []
+        out["hints"] = hints + ([] if FIRECRAWL_OFF_HINT in hints else [FIRECRAWL_OFF_HINT])
+    return out
 
 
 def drop_firecrawl_rows(run, jid):

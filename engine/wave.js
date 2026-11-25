@@ -17,6 +17,11 @@ const KNOWN = new Set([...Object.values(ROLES), 'smoke'])
 // An untyped agent has web tools, so a campaign role (it reads the owner's internal figures) only runs typed.
 const CAMPAIGN = new Set(['tagger', 'leaf-analyst', 'card-checker', 'reducer', 'synthesizer', 'integrator', 'strategist',
   'judge', 'reader'])
+// A run whose plan says **Firecrawl:** off: status.py mark-launch sets firecrawl "off" on every job of the wave, so every
+// job of a role still gets the same prompt.
+const FIRECRAWL_OFF = "**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then " +
+  'sets `firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or `firecrawl_scrape` and skip ' +
+  'the firecrawl rungs of the access ladder: a row whose `route` is firecrawl is dropped when your result is validated.'
 
 phase('Wave')
 const A = typeof args === 'string' ? JSON.parse(args) : (args || {})
@@ -40,7 +45,8 @@ const out = await parallel(work.map(job => () => {
   const opts = { label: `${job.id} ${job.role}`, phase: 'Wave' }
   if (TYPED.has(job.role) && job.role !== 'smoke') opts.agentType = `biz-research:${job.role}`
   if (typeof job.model === 'string' && job.model) opts.model = job.model
-  return agent(`Read ${card} and follow it exactly. Run: ${A.run}. Job: ${job.id}. Skill folder: ${A.skill}.`, opts)
+  const prompt = `Read ${card} and follow it exactly. Run: ${A.run}. Job: ${job.id}. Skill folder: ${A.skill}.`
+  return agent(job.firecrawl === 'off' ? `${prompt}\n\n${FIRECRAWL_OFF}` : prompt, opts)
 }))
 
 const ok = []

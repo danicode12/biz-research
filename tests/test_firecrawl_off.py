@@ -1,6 +1,7 @@
 """T5 (blueprint §7.3): with **Firecrawl:** off, admitted and retry jobs get Firecrawl budget 0 and the hint, and a
 result with one Firecrawl row loses only that row."""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -68,12 +69,75 @@ class FirecrawlOffTest(unittest.TestCase):
         retry = status.requeue_throttled(self.run, [c], datetime(2026, 11, 24, tzinfo=timezone.utc))
         self.assert_off(retry[0])
 
-    def test_a_template_instance_keeps_its_templates_budget_and_hints(self):
+    def template_body(self, name):
+        return json.loads((self.run / "templates" / f"{name}.json").read_text())
+
+    def test_a_template_instance_inherits_the_templates_off_budget_and_hint(self):
         jobs.set_template(self.run, "comp", {"type": "collect", "instructions": "x", "hints": ["t-hint"],
                                              "budget": {"searches": 4, "fetched": 4, "firecrawl_searches": 3}})
-        s = spec(self.run, jobs.new_job(self.run, "collect", {"template": "comp", "key": "comp:a"}))
-        self.assertEqual(s["budget"], {"searches": 4, "fetched": 4, "firecrawl_searches": 0, "firecrawl_scrapes": 0})
-        self.assertEqual(s["hints"], ["t-hint", jobs.FIRECRAWL_OFF_HINT])
+        t = self.template_body("comp")
+        self.assertEqual(t["budget"], {"searches": 4, "fetched": 4, "firecrawl_searches": 0, "firecrawl_scrapes": 0})
+        self.assertEqual(t["hints"], ["t-hint", jobs.FIRECRAWL_OFF_HINT])
+        i = jobs.new_job(self.run, "collect", {"template": "comp", "key": "comp:a"})
+        self.assertNotIn("budget", spec(self.run, i))  # never copied: the instance follows its template
+        self.assertNotIn("hints", spec(self.run, i))
+        e = jobs.effective_spec(self.run, i)
+        self.assertEqual(e["budget"], {"searches": 4, "fetched": 4, "firecrawl_searches": 0, "firecrawl_scrapes": 0})
+        self.assertEqual(e["hints"], ["t-hint", jobs.FIRECRAWL_OFF_HINT])
+
+    def test_a_template_without_a_budget_gets_its_types_default_with_firecrawl_zero(self):
+        jobs.set_template(self.run, "comp", {"type": "collect", "instructions": "x"})
+        self.assertEqual(self.template_body("comp")["budget"],
+                         {**jobs.DEFAULT_BUDGET["collect"], "firecrawl_searches": 0, "firecrawl_scrapes": 0})
+        self.assertEqual(self.template_body("comp")["hints"], [jobs.FIRECRAWL_OFF_HINT])
+
+    def test_a_template_edit_reaches_every_instance_and_keeps_firecrawl_off(self):
+        jobs.set_template(self.run, "comp", {"type": "collect", "instructions": "x", "hints": ["t-hint"],
+                                             "budget": {"searches": 4, "fetched": 4, "firecrawl_searches": 3}})
+        a, b = (jobs.new_job(self.run, "collect", {"template": "comp", "key": f"comp:{k}"}) for k in "ab")
+        # the pilot reviewer rewrites hints and budget without the off settings
+        out = jobs.set_template(self.run, "comp", {"type": "collect", "instructions": "x", "hints": ["new-hint"],
+                                                   "budget": {"searches": 6, "fetched": 6, "firecrawl_scrapes": 2}})
+        self.assertEqual((out["version"], out["changed"]), (2, ["budget", "hints"]))
+        for j in (a, b):
+            e = jobs.effective_spec(self.run, j)
+            self.assertEqual(e["template_version"], 2)
+            self.assertEqual(e["hints"], ["new-hint", jobs.FIRECRAWL_OFF_HINT])
+            self.assertEqual(e["budget"], {"searches": 6, "fetched": 6, "firecrawl_scrapes": 0, "firecrawl_searches": 0})
+        # writing back the body it read (hint included) is no change: no duplicate hint, no new version
+        cur = {k: v for k, v in self.template_body("comp").items() if k not in ("name", "version")}
+        self.assertEqual(jobs.set_template(self.run, "comp", cur)["changed"], [])
+        self.assertEqual(self.template_body("comp")["hints"], ["new-hint", jobs.FIRECRAWL_OFF_HINT])
+
+    def test_an_instances_own_hints_or_budget_get_the_off_settings_too(self):
+        jobs.set_template(self.run, "comp", {"type": "collect", "instructions": "x", "hints": ["t-hint"]})
+        i = jobs.new_job(self.run, "collect", {"template": "comp", "key": "comp:a", "hints": ["own"],
+                                               "budget": {"searches": 2, "firecrawl_searches": 5}})
+        s = spec(self.run, i)
+        self.assertEqual(s["hints"], ["own", jobs.FIRECRAWL_OFF_HINT])
+        self.assertEqual(s["budget"], {"searches": 2, "firecrawl_searches": 0, "firecrawl_scrapes": 0})
+        h = jobs.new_job(self.run, "collect", {"template": "comp", "key": "comp:b", "hints": ["own"]})
+        self.assertEqual(spec(self.run, h)["hints"], ["own", jobs.FIRECRAWL_OFF_HINT])
+        self.assertNotIn("budget", spec(self.run, h))  # the template's off budget applies
+
+    def test_with_firecrawl_on_templates_and_instances_are_unchanged(self):
+        run = make_run(Path(self.tmp.name) / "on", off=False)
+        body = {"type": "collect", "instructions": "x", "hints": ["t-hint"],
+                "budget": {"searches": 4, "fetched": 4, "firecrawl_searches": 3}}
+        jobs.set_template(run, "comp", body)
+        t = json.loads((run / "templates" / "comp.json").read_text())
+        self.assertEqual({k: v for k, v in t.items() if k not in ("name", "version")}, body)
+        i = jobs.new_job(run, "collect", {"template": "comp", "key": "comp:a", "hints": ["own"]})
+        self.assertEqual(spec(run, i)["hints"], ["own"])
+        self.assertNotIn("budget", spec(run, i))
+
+    def test_a_type_without_a_default_budget_gets_only_the_hint(self):
+        r = jobs.new_job(self.run, "redteam", {"question": "q"})
+        self.assertNotIn("budget", spec(self.run, r))
+        self.assertEqual(spec(self.run, r)["hints"], [jobs.FIRECRAWL_OFF_HINT])
+        v = jobs.new_job(self.run, "verify", {"claims": ["c01-001"], "budget": {"searches": 3, "firecrawl_scrapes": 4}})
+        self.assertEqual(spec(self.run, v)["budget"], {"searches": 3, "firecrawl_scrapes": 0, "firecrawl_searches": 0})
+        self.assertIn(jobs.FIRECRAWL_OFF_HINT, spec(self.run, v)["hints"])
 
     def test_a_result_with_one_firecrawl_row_loses_only_that_row(self):
         c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K03"]})
@@ -104,11 +168,42 @@ class FirecrawlOffTest(unittest.TestCase):
         self.assertEqual(len(read_jsonl(run / "evidence" / f"{c}.jsonl")), 1)
 
 
-class FirecrawlCardsTest(unittest.TestCase):
-    def test_every_web_tool_card_says_what_firecrawl_off_means(self):
-        root = Path(__file__).resolve().parent.parent / "agents"
+PARAGRAPH = ("**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then sets "
+             "`firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or `firecrawl_scrape` and "
+             "skip the firecrawl rungs of the access ladder: a row whose `route` is firecrawl is dropped when your result "
+             "is validated.")
+
+
+class FirecrawlLaunchTest(unittest.TestCase):
+    """The instruction reaches the agents through the launch prompt, never through the role cards (baseline bytes)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def launch(self, off):
+        run = make_run(Path(self.tmp.name) / ("off" if off else "on"), off=off)
+        c = jobs.new_job(run, "collect", {"question": "q"})
+        w = jobs.new_job(run, "write", {})
+        (run / "fit.json").write_text(json.dumps({"action": "launch", "jobs": [c, w], "trimmed": 0, "held": []}))
+        return c, w, status.mark_launch(run)["jobs"]
+
+    def test_mark_launch_marks_every_job_when_firecrawl_is_off(self):
+        c, w, args = self.launch(True)
+        self.assertEqual(args, [{"id": c, "firecrawl": "off"}, {"id": w, "firecrawl": "off"}])
+
+    def test_mark_launch_args_are_unchanged_when_firecrawl_is_on(self):
+        c, w, args = self.launch(False)
+        self.assertEqual(args, [{"id": c}, {"id": w}])
+
+    def test_the_paragraph_lives_in_the_wave_not_in_the_cards(self):
+        root = Path(__file__).resolve().parent.parent
+        wave = re.sub(r"[\"'] \+\n +[\"']", "", (root / "engine" / "wave.js").read_text())  # join the split string
+        self.assertIn(PARAGRAPH, wave)
         for card in ("researcher", "estimator", "verifier", "red-teamer"):
-            self.assertIn("**Firecrawl off.**", (root / f"{card}.md").read_text(), card)
+            self.assertNotIn("Firecrawl off", (root / "agents" / f"{card}.md").read_text(), card)
 
 
 if __name__ == "__main__":

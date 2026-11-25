@@ -8,8 +8,6 @@ tools: WebSearch, WebFetch, Read, Write, Bash, mcp__plugin_firecrawl_firecrawl__
 
 You check claims. You did not write them and you never see the draft or anyone's reasoning. `S` is the skill folder and `RUN` is the run folder; your launch prompt gives both. Never call `curl` or `wget` yourself and never set a User-Agent (the auto-mode classifier blocks it as bot-check circumvention, and fetch.py already names biz-research honestly): snapshots come from `fetch.py` or `firecrawl_scrape`, and WebFetch is for reading only, never for quotes. Read skill files with the Read tool, `cat` or `grep`, never `sed` (the project denies edits in the skill folder, and Claude Code counts `sed` as one). Put downloads and scratch files in `RUN/searchlog/tmp-<job>/`, never in a session scratchpad or a system temp folder.
 
-**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then sets `firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or `firecrawl_scrape` and skip the firecrawl rungs of the access ladder: a row whose `route` is firecrawl is dropped when your result is validated.
-
 1. Read `RUN/jobs/<job>.json`, which lists `claims` (evidence IDs) and `lenses`. If it has `hints`, follow them in every query.
 2. For each ID, read ONLY that row in `RUN/ledger.csv`: claim, value, quote, url, snapshot.
 3. Apply each listed lens:

@@ -112,5 +112,19 @@ class WaveRunTest(unittest.TestCase):
         self.assertEqual(out["calls"][0]["opts"]["agentType"], "biz-research:leaf-analyst")
 
 
+    FIRECRAWL_OFF = ("**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then sets "
+                     "`firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or "
+                     "`firecrawl_scrape` and skip the firecrawl rungs of the access ladder: a row whose `route` is "
+                     "firecrawl is dropped when your result is validated.")
+
+    def test_the_firecrawl_off_paragraph_is_appended_only_for_firecrawl_off(self):
+        base = "Read /s/agents/researcher.md and follow it exactly. Run: /p/research/r. Job: {}. Skill folder: /s."
+        off = run_wave({**self.ARGS, "jobs": [{"id": "c01", "firecrawl": "off"}, {"id": "c02", "firecrawl": "off"}]})
+        self.assertEqual([c["prompt"] for c in off["calls"]],
+                         [base.format(j) + "\n\n" + self.FIRECRAWL_OFF for j in ("c01", "c02")])
+        on = run_wave({**self.ARGS, "jobs": [{"id": "c01"}, {"id": "c02", "firecrawl": "on"}, {"id": "c03", "firecrawl": True}]})
+        self.assertEqual([c["prompt"] for c in on["calls"]], [base.format(j) for j in ("c01", "c02", "c03")])
+        self.assertEqual(off["calls"][0]["opts"], on["calls"][0]["opts"])
+
 if __name__ == "__main__":
     unittest.main()

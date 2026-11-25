@@ -195,6 +195,8 @@ def mark_launch(run, typed=()):
         args = [{"id": j, **{k: specs[j][k] for k in ("role", "model") if isinstance(specs[j].get(k), str) and specs[j][k]}}
                 for j in ids]
         fl = flags(run)
+        if fl["firecrawl"] == "off":  # P3: engine/wave.js adds the Firecrawl-off paragraph to these jobs' prompts
+            args = [{**a, "firecrawl": "off"} for a in args]
         extra, missing = {}, []
         if model_map(fl) is not None:  # P2: never refuse a job without a model; resolve it from the map, never edit the spec
             for a in args:
