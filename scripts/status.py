@@ -9,8 +9,8 @@ from datetime import datetime, timedelta, timezone
 
 import jobs
 import ledger_add
-from common import (SKILL_DIR, active_path, append_jsonl, log_event, log_since_carry, now_iso, parse_iso, plan_flags,
-                    read_jsonl, run_dir, run_mutex)
+from common import (SKILL_DIR, active_path, append_jsonl, flags, log_event, log_since_carry, model_map, now_iso,
+                    parse_iso, plan_flags, read_jsonl, resolve_model, run_dir, run_mutex)
 from jobs import summary as job_summary
 from resolve import load_ledger
 from usage import cut_by_limit, read_usage, usage_file
@@ -191,16 +191,27 @@ def mark_launch(run, typed=()):
         n = max((w.get("wave", 0) for w in ws), default=0) + 1
         stamp = now_iso()
         specs = {j: json.loads((run / "jobs" / f"{j}.json").read_text(encoding="utf-8")) for j in ids}
+        # only a model name reaches the workflow: an analyze job's "xlsx" flag or any non-string never does
+        args = [{"id": j, **{k: specs[j][k] for k in ("role", "model") if isinstance(specs[j].get(k), str) and specs[j][k]}}
+                for j in ids]
+        fl = flags(run)
+        extra, missing = {}, []
+        if model_map(fl) is not None:  # P2: never refuse a job without a model; resolve it from the map, never edit the spec
+            for a in args:
+                missing += [] if "model" in a else [a["id"]]
+                a["model"] = resolve_model(fl, jobs.job_role(specs[a["id"]]["type"], specs[a["id"]]), a.get("model"))
+            extra["models"] = {a["id"]: a["model"] for a in args}
         append_jsonl(run / "waves.jsonl", {"wave": n, "event": "launch", "ts": stamp, "jobs": ids,
                                            "trimmed": fit.get("trimmed", 0), "held": len(fit.get("held") or []),
-                                           "usage": read_usage(run)})
+                                           "usage": read_usage(run), **extra})
+        if missing:
+            log(run, "model", f"wave {n}: no model in the spec of {' '.join(missing)}: launched on "
+                              f"{', '.join(sorted({extra['models'][j] for j in missing}))} from the plan's model map")
         log(run, "launch", f"wave {n}: {' '.join(ids)}",
             next_step=f"engine: wave {n} in flight: when it ends (or on resume), run status.py mark-done {run}")
     _render_quietly(run)
-    # only a model name reaches the workflow: an analyze job's "xlsx" flag or any non-string never does
     return {"run": str(run), "skill": str(SKILL_DIR), "wave": n, "stamp": stamp, "typed": sorted(set(typed)),
-            "jobs": [{"id": j, **{k: specs[j][k] for k in ("role", "model") if isinstance(specs[j].get(k), str) and specs[j][k]}}
-                     for j in ids]}
+            "jobs": args}
 
 
 def waves_without_result(ws, jid):

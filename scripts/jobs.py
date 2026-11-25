@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
-                    prior_jobs, run_dir, run_mutex, set_active, sha256_text, upgraded, write_atomic)
+                    ROLE_BY_TYPE, flags, model_map, prior_jobs, resolve_model, run_dir, run_mutex, set_active, sha256_text,
+                    upgraded, write_atomic)
 from merge import SEVERITY
 
 LETTERS = {"collect": "c", "datapull": "d", "extract": "x", "verify": "v", "estimate": "e",
@@ -103,6 +104,11 @@ def refresh(run):
     return out
 
 
+def job_role(jtype, spec):
+    """The role card a job runs (engine/wave.js): the spec's `role`, else its type's."""
+    return spec["role"] if isinstance(spec.get("role"), str) and spec["role"] else ROLE_BY_TYPE.get(jtype)
+
+
 def job_with_key(run, key):
     """The job of this run (never a deep carry's prior job) whose spec has `key`, or None."""
     if not (isinstance(key, str) and key):
@@ -128,6 +134,9 @@ def new_job(run, jtype, spec):
         version = tpl["version"]
     if jtype == "gapfind":  # the state it plans from (stoprule.py rule a), always computed, never passed in
         spec = {**spec, "coverage_unmet": _unmet(run)}
+    fl = flags(run)
+    if jtype != "datapull" and model_map(fl) is not None:  # P2: every agent job carries an exact model ID
+        spec = {**spec, "model": resolve_model(fl, job_role(jtype, spec), spec.get("model"))}
     letter = LETTERS[jtype]
     while True:
         n = max((int(p.stem[1:]) for p in d.glob(f"{letter}*.json") if re.fullmatch(rf"{letter}\d+", p.stem)), default=0) + 1
