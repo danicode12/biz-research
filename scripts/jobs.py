@@ -1,5 +1,6 @@
 """Jobs as files. A job is done only when its result validated and a done marker holds its spec hash."""
 import argparse
+import copy
 import csv
 import json
 import os
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, append_jsonl, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
-                    ROLE_BY_TYPE, flags, model_map, prior_jobs, prior_rows, resolve_model, run_dir, run_mutex, set_active, sha256_text,
+                    ROLE_BY_TYPE, flags, model_map, own_specs, prior_jobs, prior_rows, resolve_model, run_dir, run_mutex, set_active, sha256_text,
                     upgraded, write_atomic)
 from merge import SEVERITY
 
@@ -121,8 +122,17 @@ def firecrawl_off(run, jtype, spec):
     """The spec (or template body) with FIRECRAWL_OFF_HINT in its hints and its budget's Firecrawl keys at 0 (its other
     keys kept); a spec of a type with a DEFAULT_BUDGET and no budget of its own gets that default. A template instance
     gets the off settings only on the hints or budget it overrides: the rest it reads from its template, which
-    set_template keeps off, so a template edit (a pilot review) still reaches every instance."""
+    set_template keeps off, so a template edit (a pilot review) still reaches every instance. The exception is a
+    template whose hints lack the off hint (written with Firecrawl on, e.g. carried from a source run): its instance
+    gets the template's hints and budget, with the off settings, stamped on itself."""
     out, own = dict(spec), not spec.get("template")
+    tpl = None if own else template(run, spec["template"])
+    if tpl is not None and FIRECRAWL_OFF_HINT not in (tpl.get("hints") if isinstance(tpl.get("hints"), list) else []):
+        own = True  # the template is not off: never let the instance read its Firecrawl budget or its hints alone
+        for k in ("hints", "budget"):
+            if k not in out and k in tpl:
+                out[k] = copy.deepcopy(tpl[k])
+        spec = out
     if isinstance(spec.get("budget"), dict):
         out["budget"] = {**spec["budget"], "firecrawl_searches": 0, "firecrawl_scrapes": 0}
     elif own and jtype in DEFAULT_BUDGET:
@@ -161,11 +171,11 @@ def drop_firecrawl_rows(run, jid):
 
 
 def job_with_key(run, key):
-    """The job of this run (never a deep carry's prior job) whose spec has `key`, or None."""
+    """The job of this run (never a deep carry's prior job) whose spec has `key`, or None. A spec that does not parse
+    (a broken hand edit) is skipped here: refresh and validate name it."""
     if not (isinstance(key, str) and key):
         return None
-    skip = prior_jobs(run)
-    return next((j for j in all_ids(run) if j not in skip and _spec(run, j).get("key") == key), None)
+    return next((j for j, s in own_specs(run, strict=False).items() if s.get("key") == key), None)
 
 
 def new_job(run, jtype, spec):
@@ -417,12 +427,13 @@ def has_result(run, jid):
 def launchable(run, now=None):
     """What the next wave may run: pending jobs an agent runs (not datapull), with no result waiting for
     validation, past their not_before time, and not held back by an unfinished template pilot. A deep carry's prior
-    jobs are never launched (nor hold anything back): they ran in the source run."""
+    jobs are never launched (nor hold anything back): they ran in the source run, so a carried template's new
+    instances run their own pilot and review."""
     run = run_dir(run)
     now = now or datetime.now(timezone.utc)
     skip = prior_jobs(run)
     pend = [j for j in pending(run) if j not in skip]
-    specs = {j: _spec(run, j) for j in all_ids(run)}
+    specs = own_specs(run)  # pilots and reviews are grouped from this run's jobs only
     ready = []
     for j in pend:
         nb = parse_iso(specs[j].get("not_before")) if specs[j].get("not_before") else None
@@ -496,7 +507,7 @@ def admit(run, fid, accept):
         items = {i["id"] for i in json.loads((run / "checklist.json").read_text(encoding="utf-8"))}
     except (OSError, ValueError):
         items = set()
-    specs = [_spec(run, j) for j in all_ids(run)]
+    specs = list(own_specs(run).values())  # a deep carry's prior keys are the source run's: never taken here
     keys = {s.get("key") for s in specs if s.get("key")}
     # the cap is per gap-finder: what it already admitted counts, so a second call can't admit the deferred ones
     cap = ADMIT_CAP.get(plan_params(run)["tier"], min(ADMIT_CAP.values())) - sum(s.get("proposed_by") == fid for s in specs)

@@ -120,6 +120,25 @@ class FirecrawlOffTest(unittest.TestCase):
         self.assertEqual(spec(self.run, h)["hints"], ["own", jobs.FIRECRAWL_OFF_HINT])
         self.assertNotIn("budget", spec(self.run, h))  # the template's off budget applies
 
+    def test_an_instance_of_a_template_written_with_firecrawl_on_gets_the_off_settings_itself(self):  # final I3
+        run = make_run(Path(self.tmp.name) / "carried", off=False)  # the source run wrote its template with Firecrawl on
+        jobs.set_template(run, "comp", {"type": "collect", "instructions": "x", "hints": ["t-hint"],
+                                        "budget": {"searches": 4, "fetches": 16, "firecrawl_searches": 6}})
+        jobs.set_template(run, "bare", {"type": "collect", "instructions": "x"})
+        plan = json.loads((run / "plan.json").read_text())
+        (run / "plan.json").write_text(json.dumps({**plan, "firecrawl": "off"}))  # the carried run's plan turns it off
+        i = jobs.new_job(run, "collect", {"template": "comp", "key": "comp:a"})
+        s = spec(run, i)
+        self.assertEqual(s["hints"], ["t-hint", jobs.FIRECRAWL_OFF_HINT])  # the template's own hints are kept
+        self.assertEqual(s["budget"], {"searches": 4, "fetches": 16, "firecrawl_searches": 0, "firecrawl_scrapes": 0})
+        o = jobs.new_job(run, "collect", {"template": "comp", "key": "comp:b", "hints": ["own"]})
+        self.assertEqual(spec(run, o)["hints"], ["own", jobs.FIRECRAWL_OFF_HINT])
+        b = jobs.new_job(run, "collect", {"template": "bare", "key": "bare:a"})
+        self.assertEqual(spec(run, b)["hints"], [jobs.FIRECRAWL_OFF_HINT])
+        self.assertEqual(spec(run, b)["budget"],
+                         {**jobs.DEFAULT_BUDGET["collect"], "firecrawl_searches": 0, "firecrawl_scrapes": 0})
+        self.assertEqual(json.loads((run / "templates" / "comp.json").read_text())["hints"], ["t-hint"])  # untouched
+
     def test_with_firecrawl_on_templates_and_instances_are_unchanged(self):
         run = make_run(Path(self.tmp.name) / "on", off=False)
         body = {"type": "collect", "instructions": "x", "hints": ["t-hint"],
@@ -168,10 +187,10 @@ class FirecrawlOffTest(unittest.TestCase):
         self.assertEqual(len(read_jsonl(run / "evidence" / f"{c}.jsonl")), 1)
 
 
-PARAGRAPH = ("**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then sets "
-             "`firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or `firecrawl_scrape` and "
-             "skip the firecrawl rungs of the access ladder: a row whose `route` is firecrawl is dropped when your result "
-             "is validated.")
+PARAGRAPH = ("**Firecrawl off.** Firecrawl is off in this run: never call `firecrawl_search` or `firecrawl_scrape`, "
+             "whatever your spec, its template or your card say, and skip the firecrawl rungs of the access ladder "
+             "(WebSearch, WebFetch and fetch.py only): a row whose `route` is firecrawl is dropped when your result is "
+             "validated.")
 
 
 class FirecrawlLaunchTest(unittest.TestCase):

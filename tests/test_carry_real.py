@@ -195,6 +195,44 @@ class CarryDeepM2TemplateEditTest(unittest.TestCase):  # review: a template edit
 
 
 @unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
+class CarryDeepM2ReadersTest(unittest.TestCase):  # final review I1, I2, I4: spec readers see only this run's jobs
+    def setUp(self):
+        carried(self, M2)
+        (self.crun / "PLAN.md").write_text(PLAN)
+        run_init.write_checklist(self.crun)
+        merge.merge(self.crun)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_unused_checks_admit_and_the_pilot_hold_skip_prior_jobs(self):
+        import resolve
+        spec = lambda j: json.loads((self.crun / "jobs" / f"{j}.json").read_text())  # noqa: E731
+        pj = prior_ids(self.crun)["jobs"]
+        self.assertTrue({"c37", "c41", "p01"} <= set(pj))  # M2's red-team checks (redteam:r01:*) and competitor review
+        # I1: the source run's red-team checks are not this memo's to cite
+        self.assertEqual(resolve.unused_checks(self.crun, resolve.load_ledger(self.crun), set()), [])
+        # I2: a proposal whose key only a prior job has is created, not dropped as a duplicate
+        f = jobs.new_job(self.crun, "gapfind", {})
+        (self.crun / "analysis" / f"{f}.proposals.json").write_text(json.dumps({"proposals": [
+            {"type": "collect", "key": "competitor:orkin", "serves": "K03", "question": "Orkin in PR now"}]}))
+        self.assertEqual(spec("c01")["key"], "competitor:orkin")
+        out = jobs.admit(self.crun, f, "all")
+        self.assertEqual((len(out["created"]), out["duplicate"]), (1, []))
+        self.assertNotIn(out["created"][0], pj)
+        # I4: five new instances of the carried template get their own pilot (two run, three wait for the review)
+        new = [jobs.new_job(self.crun, "collect", {"template": "competitor", "key": f"competitor:new{n}",
+                                                   "subject": f"new {n}"}) for n in range(5)]
+        ln = jobs.launchable(self.crun)
+        self.assertEqual([j for j in new if j in ln["launch"]], new[:2])
+        self.assertEqual([j for j in new if j in ln["held"]], new[2:])
+        # I3: the carried template was written with Firecrawl on; its new instances carry the off settings themselves
+        for j in new:
+            self.assertIn(jobs.FIRECRAWL_OFF_HINT, spec(j)["hints"])
+            self.assertEqual((spec(j)["budget"]["firecrawl_searches"], spec(j)["budget"]["firecrawl_scrapes"]), (0, 0))
+
+
+@unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
 class CarryFrozenM2Test(unittest.TestCase):  # T2
     @classmethod
     def setUpClass(cls):

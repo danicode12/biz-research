@@ -112,9 +112,9 @@ class WaveRunTest(unittest.TestCase):
         self.assertEqual(out["calls"][0]["opts"]["agentType"], "biz-research:leaf-analyst")
 
 
-    FIRECRAWL_OFF = ("**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then sets "
-                     "`firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or "
-                     "`firecrawl_scrape` and skip the firecrawl rungs of the access ladder: a row whose `route` is "
+    FIRECRAWL_OFF = ("**Firecrawl off.** Firecrawl is off in this run: never call `firecrawl_search` or "
+                     "`firecrawl_scrape`, whatever your spec, its template or your card say, and skip the firecrawl "
+                     "rungs of the access ladder (WebSearch, WebFetch and fetch.py only): a row whose `route` is "
                      "firecrawl is dropped when your result is validated.")
 
     def test_the_firecrawl_off_paragraph_is_appended_only_for_firecrawl_off(self):

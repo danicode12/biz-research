@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from common import is_deliverable, run_dir
+from common import is_deliverable, own_specs, run_dir
 
 LOOKS_LIKE_ID = re.compile(r"^[a-z]+\d*-\d+$")
 ID = re.compile(r"^(?:[a-z]\d{2,}|calc)-\d{3,}$")  # 3+ digits: a Campaign model passes calc-1000
@@ -266,16 +266,11 @@ def _stat_row(key, value):
 
 
 def unused_checks(run, ledger, cited):
-    """Red-team check jobs (key "redteam:...") that found usable rows, none of which the deliverable cites: the
-    check tested the conclusion, so the memo must use it or say why not, citing a row."""
+    """Red-team check jobs (key "redteam:...") of this run (never a deep carry's prior ones) that found usable rows, none
+    of which the deliverable cites: the check tested the conclusion, so the memo must use it or say why not, citing a row."""
     out, memo = [], {}
-    for spec_file in sorted((run / "jobs").glob("*.json")) if (run / "jobs").is_dir() else []:
-        j = spec_file.stem
-        try:
-            spec = json.loads(spec_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if "." in j or not isinstance(spec, dict) or not str(spec.get("key") or "").startswith("redteam:"):
+    for j, spec in own_specs(run, strict=False).items():  # a deep carry's prior checks are the source run's
+        if not str(spec.get("key") or "").startswith("redteam:"):
             continue
         rows = [i for i, r in ledger.items() if i.startswith(f"{j}-") and r.get("state") == "found"
                 and not unusable(ledger, i, memo=memo)]

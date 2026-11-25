@@ -59,6 +59,17 @@ class JobKeyTest(unittest.TestCase):
             self.assertEqual((old, new), ("a01", "a02"))
             self.assertEqual(jobs.new_job(run, "analyze", {"key": "analyze"}), new)
 
+    def test_a_spec_that_does_not_parse_is_skipped_by_the_key_lookup(self):  # final review (Task 3 minor)
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            a = jobs.new_job(run, "analyze", {"key": "analyze"})
+            (run / "jobs" / "c01.json").write_text('{"key": "analyze", ')  # a broken hand edit
+            (run / "jobs" / "c02.json").write_text("")  # an empty one
+            (run / "jobs" / "c03.json").write_text("[1, 2]")  # not an object
+            self.assertEqual(jobs.job_with_key(run, "analyze"), a)
+            self.assertIsNone(jobs.job_with_key(run, "missing"))
+            self.assertEqual(jobs.new_job(run, "analyze", {"key": "analyze"}), a)
+
     def test_a_step_re_entered_after_a_kill_makes_no_duplicate(self):  # T13 (J1)
         with tempfile.TemporaryDirectory() as d:
             run = make_run(d)

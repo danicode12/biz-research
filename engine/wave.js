@@ -19,10 +19,12 @@ const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']) // agent() ef
 const CAMPAIGN = new Set(['tagger', 'leaf-analyst', 'card-checker', 'reducer', 'synthesizer', 'integrator', 'strategist',
   'judge', 'reader'])
 // A run whose plan says **Firecrawl:** off: status.py mark-launch sets firecrawl "off" on every job of the wave, so every
-// job of a role still gets the same prompt.
-const FIRECRAWL_OFF = "**Firecrawl off.** When your spec's `hints` say Firecrawl is off for this run (its `budget` then " +
-  'sets `firecrawl_searches` and `firecrawl_scrapes` to 0), never call `firecrawl_search` or `firecrawl_scrape` and skip ' +
-  'the firecrawl rungs of the access ladder: a row whose `route` is firecrawl is dropped when your result is validated.'
+// job of a role still gets the same prompt. The paragraph does not depend on the spec: a job whose spec or template
+// lacks the off hint (one carried from a run with Firecrawl on) is still told.
+const FIRECRAWL_OFF = '**Firecrawl off.** Firecrawl is off in this run: never call `firecrawl_search` or ' +
+  '`firecrawl_scrape`, whatever your spec, its template or your card say, and skip the firecrawl rungs of the access ' +
+  'ladder (WebSearch, WebFetch and fetch.py only): a row whose `route` is firecrawl is dropped when your result is ' +
+  'validated.'
 
 phase('Wave')
 const A = typeof args === 'string' ? JSON.parse(args) : (args || {})

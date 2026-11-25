@@ -275,6 +275,27 @@ def prior_jobs(run):
     return {j for j in prior_ids(run).get("jobs") or [] if isinstance(j, str)}
 
 
+def own_specs(run, strict=True):
+    """{job ID: spec} of this run's own jobs, in ID order: every RUN/jobs/<id>.json except a deep carry's prior jobs
+    (prior_jobs). Readers that match or group jobs by key, template or review use it (jobs.launchable's pilot hold,
+    jobs.admit's taken keys, jobs.job_with_key, resolve.unused_checks), so the source run's jobs never count as this
+    run's. strict: a spec that is not valid JSON raises ValueError; else it, and a spec that is not an object, is skipped."""
+    d, skip, out = run_dir(run) / "jobs", prior_jobs(run), {}
+    ids = sorted(p.stem for p in d.glob("*.json") if re.fullmatch(r"[a-z]\d+", p.stem)) if d.is_dir() else []
+    for j in ids:
+        if j in skip:
+            continue
+        try:
+            s = json.loads((d / f"{j}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if strict:
+                raise
+            continue
+        if strict or isinstance(s, dict):
+            out[j] = s
+    return out
+
+
 def upgraded(run):
     """The run uses the depth-stage upgrade: PLAN.md set a flag line, or `run_init.py carry --deep` made it
     (RUN/local/prior-ids.json). Upgrade-only behaviour (jobs.py new's key reuse) is off otherwise."""
