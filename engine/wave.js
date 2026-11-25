@@ -15,6 +15,7 @@ const ROLES = { c: 'researcher', v: 'verifier', w: 'writer', g: 'grader', f: 'ga
   o: 'strategist', j: 'judge', q: 'reader' }
 const KNOWN = new Set([...Object.values(ROLES), 'smoke'])
 // An untyped agent has web tools, so a campaign role (it reads the owner's internal figures) only runs typed.
+const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']) // agent() effort levels (P7)
 const CAMPAIGN = new Set(['tagger', 'leaf-analyst', 'card-checker', 'reducer', 'synthesizer', 'integrator', 'strategist',
   'judge', 'reader'])
 // A run whose plan says **Firecrawl:** off: status.py mark-launch sets firecrawl "off" on every job of the wave, so every
@@ -45,6 +46,7 @@ const out = await parallel(work.map(job => () => {
   const opts = { label: `${job.id} ${job.role}`, phase: 'Wave' }
   if (TYPED.has(job.role) && job.role !== 'smoke') opts.agentType = `biz-research:${job.role}`
   if (typeof job.model === 'string' && job.model) opts.model = job.model
+  if (EFFORTS.has(job.effort)) opts.effort = job.effort
   const prompt = `Read ${card} and follow it exactly. Run: ${A.run}. Job: ${job.id}. Skill folder: ${A.skill}.`
   return agent(job.firecrawl === 'off' ? `${prompt}\n\n${FIRECRAWL_OFF}` : prompt, opts)
 }))

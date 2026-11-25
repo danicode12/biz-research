@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import jobs
 import ledger_add
-from common import (SKILL_DIR, active_path, append_jsonl, flags, log_event, log_since_carry, model_map, now_iso,
+from common import (EFFORTS, SKILL_DIR, active_path, append_jsonl, flags, log_event, log_since_carry, model_map, now_iso,
                     parse_iso, plan_flags, read_jsonl, resolve_model, run_dir, run_mutex)
 from jobs import summary as job_summary
 from resolve import load_ledger
@@ -238,6 +238,11 @@ def mark_launch(run, typed=()):
                 missing += [] if "model" in a else [a["id"]]
                 a["model"] = resolve_model(fl, jobs.job_role(specs[a["id"]]["type"], specs[a["id"]]), a.get("model"))
             extra["models"] = {a["id"]: a["model"] for a in args}
+        for a in args:  # P7: an effort level reaches the workflow only when it is one agent() accepts
+            if specs[a["id"]].get("effort") in EFFORTS:
+                a["effort"] = specs[a["id"]]["effort"]
+        if any("effort" in a for a in args):
+            extra["efforts"] = {a["id"]: a.get("effort", "default") for a in args}
         append_jsonl(run / "waves.jsonl", {"wave": n, "event": "launch", "ts": stamp, "jobs": ids,
                                            "trimmed": fit.get("trimmed", 0), "held": len(fit.get("held") or []),
                                            "usage": read_usage(run), **extra})
