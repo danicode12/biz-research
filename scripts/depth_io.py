@@ -275,9 +275,9 @@ def section_for(run, spec):
     if not depth_on(run):  # a no-flag run is baseline: a proposal's `mode` never names a depth section
         return None
     import depth_cards  # here, not at the top: depth_cards imports this module
-    t = spec.get("type")
-    if (t, spec.get("mode")) in depth_cards.CHECKS:  # an analyst mode name on a collect job maps to nothing
-        return spec["mode"]
+    t, m = spec.get("type"), spec.get("mode")  # mode may be agent-written junk (a list is unhashable)
+    if isinstance(m, str) and (t, m) in depth_cards.CHECKS:  # an analyst mode name on a collect job maps to nothing
+        return m
     if t == "collect" and spec.get("sweep"):
         return "sweep"
     if t == "collect" and isinstance(spec.get("card"), str):

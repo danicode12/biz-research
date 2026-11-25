@@ -67,6 +67,8 @@ class MarkLaunchTest(unittest.TestCase):
             self.assertEqual(dio.section_for(run, {"type": "analyze", "mode": "reconcile", "key": "analyze:reconcile"}),
                              "reconcile")
             self.assertEqual(dio.section_for(run, {"type": "collect", "mode": "reconcile", "card": "j01"}), "screen")
+            for junk in (["reconcile"], {"mode": "calc"}, 7, None):  # agent-written mode: no crash, no section
+                self.assertIsNone(dio.section_for(run, {"type": "collect", "mode": junk, "key": "x"}), junk)
 
     def test_every_section_has_its_heading(self):
         text = (ROOT / "references" / "depth-modes.md").read_text()
