@@ -106,8 +106,10 @@ def consensus_problem(run, cid, card, led):
         return "claims must be a list of {id, claim, rows} with unique ids and rows"
     if why := _universe_problem(card):
         return why
-    if dio.is_discovery(run) and not (isinstance(card.get("players"), list) and card["players"]):
-        return "a discovery consensus card names its players (the sweeps' recall control)"
+    players = card.get("players")
+    if dio.is_discovery(run) and not (isinstance(players, list) and players
+                                      and all(isinstance(p, str) and p.strip() for p in players)):
+        return "a discovery consensus card names its players, a non-empty list of names (the sweeps' recall control)"
     return rows_problem(card, led) or reconcile_problem(run, card)
 
 

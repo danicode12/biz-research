@@ -23,6 +23,7 @@ NA_BARS = ("Q2",)  # applies only to cards that claim the commercial market
 CODE_BARS = ("B2",)  # computed from the two sweeps, never from a judge's word
 DEFAULT_N, DEFAULT_X = 3, 10  # [J] frozen before the trial (playbooks/discovery.md); PLAN.md may only tighten them
 STRONG_RUNGS = ("solution-spend", "behavioural")
+LEGAL_SUFFIXES = {"inc", "llc", "ltd", "corp", "co", "sa", "gmbh"}
 BAR_LINE = re.compile(r"\*\*Discovery bars:\*\*\s*N\s*(\d+)\D+X\s*(\d+(?:\.\d+)?)\s*%", re.I)
 
 
@@ -52,6 +53,11 @@ def name_key(s):
     return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
 
 
+def name_tokens(s):
+    """A name's tokens for the recall control: lowercased, punctuation stripped, legal suffixes dropped."""
+    return {t for t in name_key(s).split() if t not in LEGAL_SUFFIXES}
+
+
 def months_ago(as_of, today):
     m = re.match(r"^(\d{4})-(\d{2})", str(as_of or ""))
     return (today.year * 12 + today.month) - (int(m.group(1)) * 12 + int(m.group(2))) if m else None
@@ -65,8 +71,19 @@ def b1_pass(v, led, today):
         return False
     if any(led[r].get("type") == "CLAIM" for r in (d, p)):
         return False
-    ago = months_ago(led[d].get("as_of"), today)
-    return ago is not None and 0 <= ago <= 12
+    return within(led, d, today, 12)
+
+
+def within(led, rid, today, months):
+    """The row is dated (as_of YYYY-MM) no more than `months` months before today."""
+    ago = months_ago((led.get(rid) or {}).get("as_of"), today)
+    return ago is not None and 0 <= ago <= months
+
+
+def d2_pass(v, led, today):
+    """D2: channel access, from a row showing that a non-incumbent won such work in the last 24 months."""
+    w = v.get("win_row")
+    return dio.usable(led, w) and within(led, w, today, 24)
 
 
 def b4_pass(v, led):
@@ -78,10 +95,12 @@ def b4_pass(v, led):
     return bool(spend) and len(strong) >= 2 and v.get("vs_control") is True
 
 
-def b5_pass(v, led):
-    """B5: at least 3 distinct funds that led a round at this stage in an adjacent category, each on a usable row."""
+def b5_pass(v, led, today):
+    """B5: at least 3 distinct funds that led a round at this stage in an adjacent category in the last 18 months,
+    each with "led": true on a usable row that dates the round."""
     funds = {name_key(f.get("fund")) for f in v.get("funds") or []
-             if isinstance(f, dict) and name_key(f.get("fund")) and dio.usable(led, f.get("row"))}
+             if isinstance(f, dict) and name_key(f.get("fund")) and f.get("led") is True
+             and dio.usable(led, f.get("row")) and within(led, f.get("row"), today, 18)}
     return len(funds) >= 3
 
 
@@ -89,19 +108,22 @@ def bar_pass(bar, v, led, today):
     """One judge's verdict v on one bar, under the code rules."""
     if not isinstance(v, dict):
         return False
-    if v.get("na") is True:
-        return bar in NA_BARS and dio.filled(v.get("why"))
+    good = [r for r in v.get("rows") or [] if dio.usable(led, r)] if isinstance(v.get("rows"), list) else []
+    has_calc = any(r.startswith("calc-") for r in good)
+    if v.get("na") is True:  # N/A only with a bridge calc (blueprint §3)
+        return bar in NA_BARS and dio.filled(v.get("why")) and has_calc
     if v.get("pass") is not True:
         return False
-    good = [r for r in v.get("rows") or [] if dio.usable(led, r)]
-    if bar in CALC_BARS and not any(r.startswith("calc-") for r in good):
+    if bar in CALC_BARS and not has_calc:
         return False
     if bar == "B1":
         return b1_pass(v, led, today)
     if bar == "B4":
         return b4_pass(v, led)
     if bar == "B5":
-        return b5_pass(v, led)
+        return b5_pass(v, led, today)
+    if bar == "D2":
+        return d2_pass(v, led, today)
     return bool(good)
 
 
@@ -121,12 +143,13 @@ def required_names(card, cons):
     ctl = card.get("control")
     if isinstance(ctl, dict) and isinstance(ctl.get("name"), str):
         names.append(ctl["name"])
-    return [n for n in names if name_key(n)]
+    return [n for n in names if name_tokens(n)]
 
 
 def sweep_record(run, jid, required):
     """For a complete sweep job: the families it logged (a family counts only when one of its queries is in the
-    search log), whether it found every required name, and its competitors. None otherwise."""
+    search log), whether it found every required name, and its competitors. None otherwise. A required name is found
+    when all its tokens are among one found name's; with no required name, recall fails (no vacuous absence)."""
     if dio.job_state(run, jid) != "complete":
         return None
     sw = (jobs._result(run_dir(run), jid) or {}).get("sweep")
@@ -135,8 +158,9 @@ def sweep_record(run, jid, required):
     logged = logged_queries(run, jid)
     families = sorted(f for f, qs in sw["families"].items() if f in dio.SWEEP_FAMILIES and isinstance(qs, list)
                       and any(isinstance(q, str) and q.strip() in logged for q in qs))
-    found = [name_key(n) for n in sw.get("found_names") or [] if isinstance(n, str) and name_key(n)]
-    recall = all(any(r in f or f in r for f in found) for r in map(name_key, required))
+    found = [name_tokens(n) for n in sw.get("found_names") or [] if isinstance(n, str)]
+    req = [name_tokens(r) for r in required]
+    recall = bool(req) and all(r and any(r <= f for f in found) for r in req)
     comps = sorted({name_key(c.get("name")) for c in sw.get("competitors") or []
                     if isinstance(c, dict) and name_key(c.get("name"))})
     return {"families": families, "recall": recall, "competitors": comps}
@@ -237,13 +261,15 @@ def slot_problem(run, cid, card, cons, keys=None, led=None):
     keys = dio.keyed(run) if keys is None else keys
     led = dio.ledger(run) if led is None else led
     own = dio.own_rows(run, cid, led, keys)
-    claims = {a.get("claim") for a in card.get("attack") or [] if isinstance(a, dict)}
+    claims = {a["claim"] for a in card.get("attack") or [] if isinstance(a, dict) and isinstance(a.get("claim"), str)}
     votes = []
     for placements in rank_files(run, keys).values():
         p = placements.get(cid) or {}
-        votes.append(any(isinstance(h, dict) and h.get("holds") is True and h.get("claim") in claims
-                         and {r for r in h.get("rows") or [] if isinstance(r, str)} & own
-                         for h in p.get("attack_holds") or []))
+        holds = p.get("attack_holds") if isinstance(p.get("attack_holds"), list) else []
+        well_formed = [h for h in holds if isinstance(h, dict) and isinstance(h.get("claim"), str)
+                       and isinstance(h.get("rows"), list) and all(isinstance(r, str) for r in h["rows"])]
+        votes.append(any(h.get("holds") is True and h["claim"] in claims and set(h["rows"]) & own
+                         for h in well_formed))
     if not majority(votes):
         return f"{cid}: no attack claim that its own screen rows contradict (most rank judges)"
     if card.get("direction") in ("defer", "do-nothing"):
@@ -261,7 +287,10 @@ def select(run, keys=None, today=None):
     run = run_dir(run)
     path = dio.ddir(run) / "selection.json"
     if path.exists():
-        return dio.load_dict(path)
+        sel = dio.load(path)
+        if not isinstance(sel, dict):
+            raise ValueError(f"selection.json is unreadable: {path} is not a JSON object; repair or remove it")
+        return sel
     keys = dio.keyed(run) if keys is None else keys
     rank = [j for k, j in keys.items() if k.startswith("depth-rank:")]
     states = [dio.job_state(run, j) for j in rank]

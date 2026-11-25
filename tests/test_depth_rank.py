@@ -14,7 +14,8 @@ import depth_rank
 import jobs
 
 TODAY = date(2026, 11, 24)
-Q2_NA = {"Q2": {"na": True, "why": "residential universe: Q2 applies only to commercial cards"}}
+Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc (blueprint §3)
+               "why": "residential universe: Q2 applies only to commercial cards"}}
 Q2_PASS = {"Q2": {"pass": True, "rows": ["calc-002"], "why": "ties to the carried total"}}
 
 
@@ -23,6 +24,7 @@ class BarRuleTest(unittest.TestCase):
     LED = {"f1": {"type": "FACT", "state": "found", "as_of": "2026-06", "quote_ok": "True", "verification": "supported"},
            "f2": {"type": "FACT", "state": "found", "as_of": "2026-03", "quote_ok": "True"},
            "old": {"type": "FACT", "state": "found", "as_of": "2024-01", "quote_ok": "True"},
+           "m19": {"type": "FACT", "state": "found", "as_of": "2025-04", "quote_ok": "True"},
            "v1": {"type": "CLAIM", "state": "found", "as_of": "2026-09", "quote_ok": "True"},
            "calc-1": {"type": "INFERENCE", "state": "found", "quote_ok": "True", "inputs": "f1"}}
 
@@ -47,17 +49,36 @@ class BarRuleTest(unittest.TestCase):
                                                     "vs_control": False}, self.LED, TODAY))
 
     def test_b5_counts_three_distinct_lead_funds(self):
-        v = {"pass": True, "funds": [{"fund": "Fund A", "row": "f1"}, {"fund": "fund a", "row": "f2"},
-                                     {"fund": "Fund B", "row": "f2"}]}
+        v = {"pass": True, "funds": [{"fund": "Fund A", "row": "f1", "led": True}, {"fund": "fund a", "row": "f2", "led": True},
+                                     {"fund": "Fund B", "row": "f2", "led": True}]}
         self.assertFalse(depth_rank.bar_pass("B5", v, self.LED, TODAY))
-        v["funds"].append({"fund": "Fund C", "row": "f1"})
+        v["funds"].append({"fund": "Fund C", "row": "f1", "led": True})
         self.assertTrue(depth_rank.bar_pass("B5", v, self.LED, TODAY))
+
+    def test_b5_counts_only_funds_that_led_a_round_in_the_last_18_months(self):  # blueprint §3
+        two = [{"fund": "Fund A", "row": "f1", "led": True}, {"fund": "Fund B", "row": "f2", "led": True}]
+        for third in ({"fund": "Fund C", "row": "f1"}, {"fund": "Fund C", "row": "f1", "led": False},
+                      {"fund": "Fund C", "row": "m19", "led": True}, {"fund": "Fund C", "row": "old", "led": True}):
+            self.assertFalse(depth_rank.bar_pass("B5", {"pass": True, "funds": two + [third]}, self.LED, TODAY), third)
+
+    def test_d2_needs_a_win_row_dated_within_24_months(self):  # blueprint §3
+        d2 = lambda w: depth_rank.bar_pass("D2", {"pass": True, "rows": ["f1"], **w}, self.LED, TODAY)  # noqa
+        self.assertTrue(d2({"win_row": "f1"}))
+        self.assertTrue(d2({"win_row": "m19"}))
+        self.assertFalse(d2({"win_row": "old"}))
+        self.assertFalse(d2({}))
+        self.assertFalse(d2({"win_row": "missing"}))
 
     def test_calc_bars_need_a_calc_row_and_only_q2_may_be_na(self):
         self.assertFalse(depth_rank.bar_pass("D1", {"pass": True, "rows": ["f1"]}, self.LED, TODAY))
         self.assertTrue(depth_rank.bar_pass("D1", {"pass": True, "rows": ["f1", "calc-1"]}, self.LED, TODAY))
-        self.assertTrue(depth_rank.bar_pass("Q2", {"na": True, "why": "residential"}, self.LED, TODAY))
+        self.assertTrue(depth_rank.bar_pass("Q2", {"na": True, "rows": ["calc-1"], "why": "residential"}, self.LED, TODAY))
         self.assertFalse(depth_rank.bar_pass("D2", {"na": True, "why": "x"}, self.LED, TODAY))
+
+    def test_a_q2_na_needs_a_bridge_calc(self):  # blueprint §3: N/A, with a bridge calc
+        self.assertFalse(depth_rank.bar_pass("Q2", {"na": True, "why": "residential"}, self.LED, TODAY))
+        self.assertFalse(depth_rank.bar_pass("Q2", {"na": True, "rows": ["f1"], "why": "residential"}, self.LED, TODAY))
+        self.assertFalse(depth_rank.bar_pass("Q2", {"na": True, "rows": ["calc-9"], "why": "residential"}, self.LED, TODAY))
 
 
 class SweepBarTest(unittest.TestCase):
@@ -90,6 +111,21 @@ class SweepBarTest(unittest.TestCase):
         r = self.sweeps(fx.sweep_block(), fx.sweep_block(found=("Firm Q",)))  # misses the control, Firm R
         self.assertFalse(r["pass"])
         self.assertEqual(r["recall"], [True, False])
+
+    def test_recall_needs_every_token_of_a_required_name_in_one_found_name(self):
+        for found in (("Firm",), ("Q", "r"), ("Firm Q", "Firm Rx")):  # "firm r" is a substring of "firm rx", not its tokens
+            r = self.sweeps(fx.sweep_block(), fx.sweep_block(found=found))
+            self.assertEqual((r["pass"], r["recall"]), (False, [True, False]), found)
+
+    def test_recall_ignores_case_punctuation_and_legal_suffixes(self):
+        r = self.sweeps(fx.sweep_block(), fx.sweep_block(found=("FIRM Q, Inc.", "firm-r llc")))
+        self.assertEqual((r["pass"], r["recall"]), (True, [True, True]))
+
+    def test_no_required_names_voids_the_absence(self):  # dict players and no named control: recall cannot pass
+        self.cons_card = {**self.cons_card, "players": [{"name": "Firm Q"}]}
+        self.card = {**self.card, "control": "none-findable"}
+        r = self.sweeps(fx.sweep_block(), fx.sweep_block())
+        self.assertEqual((r["pass"], r["recall"]), (False, [False, False]))
 
     def test_three_families_cannot_support_an_absence(self):
         r = self.sweeps(fx.sweep_block(families=3), fx.sweep_block(families=3), families=3)
@@ -181,6 +217,35 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(sc[a]["score"], [4, 1])  # its second-group pass never outweighs a first-group bar
         self.assertEqual(sc[b]["score"], [4, 0])  # B0: five first-group passes, one tier down
         self.assertEqual(depth_rank.ordered(sc), [cons, a, b])
+
+    def test_a_decision_card_without_a_control_drops_a_tier(self):  # blueprint §3: none-findable, one tier down
+        cons, (th,) = self.cards("else", **{"else": {"control": "none-findable"}})
+        pl = [fx.placement(cons, {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}, order=1),
+              fx.placement(th, {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}, order=2)]
+        fx.seed_rank(self.run, [pl, pl, pl])
+        sc = depth_rank.scores(self.run, today=TODAY)
+        self.assertEqual((sc[cons]["penalty"], sc[cons]["score"]), (0, [5, 1]))
+        self.assertEqual((sc[th]["penalty"], sc[th]["score"]), (1, [4, 1]))
+
+    def test_a_malformed_attack_hold_is_skipped_not_raised(self):
+        cons, (th,) = self.cards("else")
+        own = self.own(th)
+        bad = fx.placement(th, {**fx.passing(fx.DECISION_FIRST), **Q2_NA}, order=2, holds=[("C1", [own])], below=[own])
+        bad["attack_holds"] = [{"claim": ["C1"], "holds": True, "rows": [own]}, "C1",
+                               {"claim": "C1", "holds": True, "rows": own}, {"claim": "C1", "holds": True, "rows": [[own]]}]
+        pl = [fx.placement(cons, {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}, order=1), bad]
+        fx.seed_rank(self.run, [pl, pl, pl])
+        sel = depth_rank.select(self.run, today=TODAY)
+        self.assertIsNone(sel["slot"])
+        self.assertIn("no attack claim that its own screen rows contradict", sel["refused"][th])
+
+    def test_an_unreadable_selection_is_an_error_not_an_empty_selection(self):
+        fx.write(self.run, "depth/selection.json", "{not json")
+        with self.assertRaisesRegex(ValueError, "selection.json is unreadable"):
+            depth_rank.select(self.run, today=TODAY)
+        fx.write(self.run, "depth/selection.json", "[]")
+        with self.assertRaisesRegex(ValueError, "selection.json is unreadable"):
+            depth_rank.select(self.run, today=TODAY)
 
     def test_selection_waits_for_every_rank_job_and_is_written_once(self):  # T10
         cons, (th,) = self.cards("else")

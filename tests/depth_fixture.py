@@ -280,7 +280,9 @@ def sweep_queries(families=4):
 
 
 def passing(bars, rows=("c01-001", "calc-002")):
-    return {b: {"pass": True, "rows": list(rows), "why": "stub"} for b in bars}
+    """Passing verdicts; D2 also names its win row (a non-incumbent's win within 24 months)."""
+    return {b: {"pass": True, "rows": list(rows), "why": "stub", **({"win_row": "c01-003"} if b == "D2" else {})}
+            for b in bars}
 
 
 def placement(cid, bars, order=1, holds=(), b0=False, below=()):

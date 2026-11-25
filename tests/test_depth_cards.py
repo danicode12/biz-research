@@ -158,6 +158,16 @@ class DiscoveryCardTest(unittest.TestCase):
                                lambda j: {f"depth/cards/{j}.json": fx.thesis_card(j, "anomaly", self.cons)})
         self.assertIn("pending business fields", why)
 
+    def test_a_discovery_consensus_card_names_its_players_as_strings(self):  # the sweeps' recall control
+        for n, players in enumerate(([], ["Firm Q", ""], ["Firm Q", "  "], [{"name": "Firm Q"}], "Firm Q"), 1):
+            _, ok, why = fx.finish(self.run, "judge", {"mode": "consensus", "key": f"depth:consensus:p{n}"},
+                                   lambda j, p=players: {f"depth/cards/{j}.json": fx.consensus_card(j, players=p)})
+            self.assertFalse(ok, players)
+            self.assertIn("names its players", why)
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "consensus", "key": "depth:consensus:ok"},
+                               lambda j: {f"depth/cards/{j}.json": fx.consensus_card(j)})
+        self.assertTrue(ok, why)
+
     def test_a_refuted_capability_row_needs_its_overturning_row(self):  # T9
         rec = {**REC, "pairs": [], "losing": [], "claims_check": [{"row": "c02-004", "verdict": "refuted", "rows": []}]}
         fx.seed_done(self.run, "analyze", {"mode": "reconcile", "key": "analyze:reconcile"},
