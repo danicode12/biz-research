@@ -120,9 +120,19 @@ def manifest_items(run):
 
 def add_manifest_item(new, old):
     """The carried run as manifest item `prior` (class P, no confidential flag: manifest.py decides from its URLs).
-    Every other item is kept; an unreadable manifest raises ValueError and is left as it is."""
+    Every other item is kept; an unreadable manifest raises ValueError and is left as it is. An existing `prior` item
+    (an earlier carry) whose `confidential` key holds anything but JSON false is the owner's word: it is kept, flag
+    intact, as `prior-<its source>` (else `prior-<OLD's name>`). One with no flag, or a real false, is replaced."""
     p = new / MANIFEST
-    items = [i for i in manifest_items(new) if i.get("id") != "prior"]
+    items = manifest_items(new)
+    keep = [i for i in items if i.get("id") == "prior" and "confidential" in i and i["confidential"] is not False]
+    items = [i for i in items if i.get("id") != "prior"]
+    for i in keep:
+        base = f"prior-{i.get('source') or old.name}"
+        taken, n, iid = {x.get("id") for x in items}, 2, base
+        while iid in taken:
+            iid, n = f"{base}-{n}", n + 1
+        items.append({**i, "id": iid})
     items.append({"id": "prior", "class": "P", "source": old.name, "path": "prior/"})
     p.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(p, json.dumps({"items": items}, indent=2, ensure_ascii=False))

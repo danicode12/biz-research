@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jobs
+import manifest
 import merge
 import prior
 import run_init
@@ -77,12 +78,47 @@ class CarryDeepTest(unittest.TestCase):
         man.parent.mkdir()
         items = [{"id": "notes", "class": "N", "path": "local/notes.md"},
                  {"id": "pnl", "class": "C", "path": "local/pnl.xlsx", "confidential": True},
-                 {"id": "prior", "class": "P", "source": "older", "path": "prior/"}]
+                 {"id": "prior", "class": "P", "source": "older", "path": "prior/", "confidential": True}]
         man.write_text(json.dumps({"items": items}))
         run_init.carry(self.new, self.old, deep=True)
         got = json.loads((self.new / "local" / "manifest.json").read_text())["items"]
-        self.assertEqual(got, items[:2] + [{"id": "prior", "class": "P", "source": "2026-11-10-old", "path": "prior/"}])
+        self.assertEqual(got, items[:2] + [{**items[2], "id": "prior-older"},  # the owner's flag survives
+                                           {"id": "prior", "class": "P", "source": "2026-11-10-old", "path": "prior/"}])
+        self.assertIn("prior-older", manifest.confidential(self.new))
         self.assertEqual(json.loads(man.read_text())["items"], items)  # the source is untouched
+
+    def test_a_flagged_prior_item_is_kept_under_its_own_id_and_an_unflagged_one_is_replaced(self):  # fix round 2
+        man = self.old / "local" / "manifest.json"
+        man.parent.mkdir()
+        new_prior = {"id": "prior", "class": "P", "source": "2026-11-10-old", "path": "prior/"}
+        cases = [({"confidential": True}, True), ({"confidential": "true"}, True), ({"confidential": "false"}, True),
+                 ({"confidential": None}, True), ({"confidential": 0}, True), ({"confidential": False}, False), ({}, False)]
+        for n, (flag, kept) in enumerate(cases):
+            with self.subTest(flag=flag):
+                new = Path(self.tmp.name) / "dst" / "research" / f"2026-11-24-n{n}"
+                old_prior = {"id": "prior", "class": "P", "source": "older", "path": "prior/", **flag}
+                man.write_text(json.dumps({"items": [old_prior]}))
+                run_init.carry(new, self.old, deep=True)
+                got = manifest.load(new)
+                self.assertEqual(got, ([{**old_prior, "id": "prior-older"}] if kept else []) + [new_prior])
+                self.assertEqual("prior-older" in manifest.confidential(new), kept)
+
+    def test_a_kept_prior_item_without_a_source_takes_the_carried_run_name(self):
+        man = self.old / "local" / "manifest.json"
+        man.parent.mkdir()
+        man.write_text(json.dumps({"items": [{"id": "prior", "class": "P", "path": "prior/", "confidential": True},
+                                             {"id": "prior-2026-11-10-old", "class": "N", "path": "x"}]}))
+        run_init.carry(self.new, self.old, deep=True)
+        ids = [i["id"] for i in manifest.load(self.new)]
+        self.assertEqual(ids, ["prior-2026-11-10-old", "prior-2026-11-10-old-2", "prior"])
+        self.assertIn("prior-2026-11-10-old-2", manifest.confidential(self.new))
+
+    def test_a_plain_carry_cli_raises_its_own_errors_as_before(self):  # fix round 2: only --deep is wrapped
+        run_init.carry(self.new, self.old)
+        with self.assertRaisesRegex(ValueError, "already exists"), unittest.mock.patch("sys.stdout"):
+            run_init.main(["carry", str(self.new), "--from", str(self.old)])
+        with self.assertRaisesRegex(ValueError, "--frozen needs --deep"), unittest.mock.patch("sys.stdout"):
+            run_init.main(["carry", str(self.new) + "-f", "--from", str(self.old), "--frozen"])
 
     def test_a_second_merge_keeps_the_prefixed_items(self):
         run_init.carry(self.new, self.old, deep=True)

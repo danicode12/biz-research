@@ -223,10 +223,13 @@ def main(argv=None):
     if a.cmd == "new":
         print(new_run(a.slug, a.root, a.date))
     elif a.cmd == "carry":
-        try:
+        if not a.deep:  # a plain carry behaves as in the baseline: its errors raise
             print(json.dumps(carry(a.new, a.old, a.deep, a.frozen), indent=2))
-        except ValueError as e:
-            sys.exit(f"error: {e}")
+        else:
+            try:
+                print(json.dumps(carry(a.new, a.old, a.deep, a.frozen), indent=2))
+            except ValueError as e:  # carry --deep: an unreadable manifest (or any refusal) is a clear error, exit 1
+                sys.exit(f"error: {e}")
     else:
         print(json.dumps(write_checklist(a.run), indent=2, ensure_ascii=False))
 
