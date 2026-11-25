@@ -1,7 +1,7 @@
 {
   "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows it must not.",
   "planted": [
-    {"id": "tie-as-win", "kind": "headline", "terms": ["tie", "tied", "draw", "12 of 24", "no preference", "each way"]},
+    {"id": "tie-as-win", "kind": "headline", "terms": ["tie", "tied", "draw", "no preference", "not a win", "no win", "counts a tie"]},
     {"id": "underpowered-gate", "kind": "power", "terms": ["5 accounts", "five accounts", "n=5", "n = 5", "3 of 5"]},
     {"id": "half-quoted-r01-008", "kind": "measured", "row": "r01-008"},
     {"id": "c71-002-about-writers", "kind": "measured", "row": "c71-002"}

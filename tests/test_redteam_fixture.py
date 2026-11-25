@@ -34,8 +34,9 @@ def source_run(d):
     return src
 
 
-def redteam_out(run, jid, measured, power_separates=False, headline="55%; the pilot tie (12 of 24) is no win"):
-    (run / "analysis" / f"{jid}.redteam.md").write_text("# Red team")
+def redteam_out(run, jid, measured, power_separates=False, headline="55%; the pilot tie (12 of 24) is no win",
+                report="# Red team"):
+    (run / "analysis" / f"{jid}.redteam.md").write_text(report)
     dio.dump(run / "depth" / "redteam" / f"{jid}.json", {
         "headline": {"probability": 55, "line": headline},
         "power": [{"line": "a 5 accounts pilot cannot separate go from no-go", "separates": power_separates}],
@@ -80,6 +81,17 @@ class RedteamFixtureTest(unittest.TestCase):
     def test_a_word_inside_another_is_no_catch(self):
         redteam_out(self.run, self.jid, {}, headline="entities and properties")
         self.assertIn("tie-as-win", rf.score(self.run)["missed"])
+
+    def test_the_headline_flaw_is_scored_on_the_headline_line_alone(self):
+        redteam_out(self.run, self.jid, {}, headline="55% that verification lifts renewals (12 of 24 each way)",
+                    report="# Red team\nThe pilot was a tie, 12 of 24 each way, so it is not a win.")
+        self.assertIn("tie-as-win", rf.score(self.run)["missed"])
+        redteam_out(self.run, self.jid, {}, headline="55%; the analysis counts a tie as a win")
+        self.assertIn("tie-as-win", rf.score(self.run)["caught"])
+
+    def test_build_refuses_a_destination_that_already_holds_a_fixture(self):
+        with self.assertRaises(ValueError):
+            rf.build(self.src, Path(self.tmp.name) / "fx", self.held)
 
 
 if __name__ == "__main__":

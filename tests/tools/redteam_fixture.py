@@ -53,6 +53,8 @@ def build(src, dest_parent, heldout=None):
     """The fixture run, from the rows ROWS and the held-out items' rows of src. Returns (run, red-team job ID)."""
     src, run = Path(src), Path(dest_parent) / "research" / "2026-11-24-redteam-fixture"
     items = (json.loads(Path(heldout).read_text()) if heldout else {}).get("items") or []
+    if run.exists() and any(run.iterdir()):
+        raise ValueError(f"{run} is not empty: build into a fresh DEST_PARENT so no stale red-team output is scored")
     for sub in ("jobs", "evidence", "sources", "verification", "analysis", "searchlog", "deliverables", "depth"):
         (run / sub).mkdir(parents=True, exist_ok=True)
     by_job = {}
@@ -93,20 +95,19 @@ def _has(text, terms):
 
 def score(run, key=None, heldout=None):
     """{"caught", "missed", "false_alarms", "pass"}: each planted flaw against the red team's depth/redteam/<r>.json
-    (headline line or report for the headline flaw; a power line with separates false; a measured line on the row with
+    (the structured headline line alone for the headline flaw, which must object, not restate; a power line with separates false; a measured line on the row with
     mismatch true), and each clean row that must not be flagged."""
     run = Path(run)
     key = key or json.loads(KEY.read_text())
     items = (json.loads(Path(heldout).read_text()) if heldout else {}).get("items") or []
     files = sorted((run / "depth" / "redteam").glob("*.json"))
     f = json.loads(files[-1].read_text()) if files else {}
-    report = "\n".join(p.read_text() for p in sorted((run / "analysis").glob("*.redteam.md")))
     measured = [m for m in f.get("measured") or [] if isinstance(m, dict)]
     flagged = {m.get("cited") for m in measured if m.get("mismatch") is True}
     caught, missed = [], []
     for item in list(key["planted"]) + [{"id": i["id"], "kind": "measured", "row": i["row"]} for i in items]:
         if item["kind"] == "headline":
-            hit = _has(str((f.get("headline") or {}).get("line") or "") + "\n" + report, item["terms"])
+            hit = _has(str((f.get("headline") or {}).get("line") or ""), item["terms"])
         elif item["kind"] == "power":
             hit = any(isinstance(p, dict) and p.get("separates") is False and _has(str(p.get("line") or ""), item["terms"])
                       for p in f.get("power") or [])
@@ -129,7 +130,10 @@ def main(argv=None):
     s.add_argument("--heldout")
     a = ap.parse_args(argv)
     if a.cmd == "build":
-        run, jid = build(a.src, a.dest_parent, a.heldout)
+        try:
+            run, jid = build(a.src, a.dest_parent, a.heldout)
+        except ValueError as e:
+            sys.exit(f"error: {e}")
         print(json.dumps({"run": str(run), "redteam_job": jid}, indent=2))
     else:
         out = score(a.run, heldout=a.heldout)
