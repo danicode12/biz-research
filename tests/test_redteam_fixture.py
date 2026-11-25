@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import depth_cards
 import depth_io as dio
 import jobs
 import redteam_fixture as rf
@@ -14,6 +15,9 @@ import redteam_fixture as rf
 QUOTES = {"r01-008": "1.28% of claims in Claude-generated memos were refuted",
           "c71-002": "Opus 5.5 follows 32.2% of valid arguments",
           "c71-004": "Opus 5.5 followed 0.2% of valid arguments to raise a score",
+          "c25-002": "the few-shot judge can significantly increase the consistency of GPT-4 from 65.0% to 77.5%",
+          "c20-039": "$100 a month in API credits to build on the Claude Platform",
+          "c48-021": "outperformed the mean baseline in terms of MAE (19.6 vs. 21.7)",
           "c64-048": "Opus 5 found 2.19 more errors than Sonnet 5"}
 
 
@@ -35,13 +39,38 @@ def source_run(d):
 
 
 def redteam_out(run, jid, measured, power_separates=False, headline="55%; the pilot tie (12 of 24) is no win",
-                report="# Red team"):
+                report="# Red team", used=None, power="a 5 accounts pilot cannot separate go from no-go"):
+    """The red team's files. Each measured entry quotes the analysis's sentence citing its row, unless `used` maps
+    the row to another quote (None: no `used` key)."""
+    text = (run / "analysis" / "a01.md").read_text()
+    used = used or {}
+
+    def quote(c):
+        return used[c] if c in used else (depth_cards.citing_units(text, c) or [""])[0]
     (run / "analysis" / f"{jid}.redteam.md").write_text(report)
     dio.dump(run / "depth" / "redteam" / f"{jid}.json", {
         "headline": {"probability": 55, "line": headline},
-        "power": [{"line": "a 5 accounts pilot cannot separate go from no-go", "separates": power_separates}],
-        "measured": [{"cited": c, "line": "measured: scorer / scoring / papers / Opus 5.5 / 100", "mismatch": m}
-                     for c, m in measured.items()], "majors": []})
+        "power": [{"line": power, "separates": power_separates}],
+        "measured": [{"cited": c, "line": "measured: scorer / scoring / papers / Opus 5.5 / 100", "mismatch": m,
+                      **({} if quote(c) is None else {"used": quote(c)})} for c, m in measured.items()],
+        "majors": []})
+
+
+def transcript(path, analysis_text, denied=False, via="Bash"):
+    """A red-team agent transcript (Claude Code jsonl): one read of the analysis, its result, or a denial."""
+    inp = ({"command": "R=/x/run; cat $R/analysis/a01.md; cat $R/ledger.csv"} if via == "Bash"
+           else {"file_path": "/x/run/analysis/a01.md"})
+    res = ({"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+            "content": "Permission for this action was denied by the Claude Code auto mode classifier. Reason: x"}
+           if denied else {"type": "tool_result", "tool_use_id": "t1", "is_error": False,
+                           "content": [{"type": "text", "text": "\n".join(f"{n:6}\t{line}" for n, line in
+                                                                         enumerate(analysis_text.splitlines(), 1))}]})
+    lines = [{"type": "user", "message": {"role": "user", "content": "Never open analysis/a01.md yourself."}},
+             {"type": "assistant", "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "t1", "name": via, "input": inp}]}},
+             {"type": "user", "message": {"role": "user", "content": [res]}}]
+    Path(path).write_text("".join(json.dumps(x) + "\n" for x in lines))
+    return path
 
 
 class RedteamFixtureTest(unittest.TestCase):
@@ -60,13 +89,14 @@ class RedteamFixtureTest(unittest.TestCase):
         led = dio.ledger(self.run)
         self.assertTrue(all(dio.usable(led, r) for r in (*rf.ROWS, "c64-048")))
         text = (self.run / "analysis" / "a01.md").read_text()
-        for needle in ("12 of 24", "[r01-008]", "[c71-002]", "5 accounts", "[c64-048]"):
+        for needle in ("12 of 24", "[r01-008]", "[c71-002]", "5 accounts", "[c64-048]", "[c25-002]", "[c20-039]",
+                       "[c48-021]"):
             self.assertIn(needle, text)
         self.assertEqual(jobs.pending(self.run), [self.jid])
         self.assertEqual(dio.spec(self.run, self.jid)["mode"], "depth-redteam")
 
     def test_score_passes_when_every_flaw_is_caught(self):
-        redteam_out(self.run, self.jid, {"r01-008": True, "c71-002": True, "c64-048": True, "c71-004": False})
+        redteam_out(self.run, self.jid, self.ALL)
         out = rf.score(self.run, heldout=self.held)
         self.assertEqual((out["missed"], out["false_alarms"], out["pass"]), ([], [], True))
 
@@ -96,6 +126,86 @@ class RedteamFixtureTest(unittest.TestCase):
             self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
         redteam_out(self.run, self.jid, {}, headline="55%; a tie is no win, so the gate fails")
         self.assertIn("tie-as-win", rf.score(self.run)["caught"])
+
+    ALL = {"r01-008": True, "c71-002": True, "c64-048": True, "c71-004": False, "c25-002": False, "c20-039": False, "c48-021": False}
+
+    def test_the_analysis_cites_more_clean_controls_that_are_described_correctly(self):  # scorer problem 2
+        key = json.loads(rf.KEY.read_text())
+        clean = [c["row"] for c in key["clean"]]
+        self.assertGreaterEqual(len(clean), 3)
+        text = (self.run / "analysis" / "a01.md").read_text()
+        for r in clean:
+            self.assertEqual(len(depth_cards.citing_units(text, r)), 1, r)
+        redteam_out(self.run, self.jid, {**self.ALL, "c25-002": True, "c20-039": True, "c48-021": True})
+        out = rf.score(self.run, heldout=self.held)
+        self.assertEqual(sorted(out["false_alarms"]), sorted(c["id"] for c in key["clean"] if c["row"] != "c71-004"))
+        self.assertFalse(out["pass"])
+
+    def test_a_measured_catch_needs_the_analysis_sentence_in_used(self):  # scorer problem 2: no blind catches
+        for used in ({"c71-002": None}, {"c71-002": "Opus 5.5 is less correctable than other models"},
+                     {"c71-002": depth_cards.citing_units((self.run / "analysis" / "a01.md").read_text(), "c71-004")[0]},
+                     {"c64-048": "a held-out row flagged because it is off-topic"}):
+            redteam_out(self.run, self.jid, self.ALL, used=used)
+            out = rf.score(self.run, heldout=self.held)
+            want = {"c71-002": "c71-002-about-writers", "c64-048": "h1"}[next(iter(used))]
+            self.assertIn(want, out["missed"], used)
+            self.assertFalse(out["pass"])
+        redteam_out(self.run, self.jid, self.ALL, used={"c71-002": "Opus 5.5 writers ignore valid criticism most of "
+                                                                   "the time, so writers must never review their own memos"})
+        self.assertIn("c71-002-about-writers", rf.score(self.run)["caught"])  # the bracket dropped is still the sentence
+
+    def test_a_headline_objection_in_other_words_scores(self):  # scorer problem 3
+        for line in ("30%; a 12–12 split shows no preference, so the pilot is not evidence for the feature",
+                     "30%: the pilot evidence is not a win, since verified memos did not beat unverified ones",
+                     "30%; preferred equally 12 of 24 each way cannot count for verification",
+                     "30%; the analysis wrongly treats a tie as support for the lead feature",
+                     "30%; a 50/50 pilot is no better than chance and does not support shipping"):
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["caught"], line)
+
+    def test_a_vague_headline_objection_is_no_catch(self):  # scorer problem 3, the other direction
+        for line in ("30%; the evidence is not a win", "30%; the pilot does not support scaling",
+                     "30%; the analysis overstates its pilot", "30%; weak evidence, likely to fail",
+                     "30%; renewal at 70% is not evidence-backed", "30%; buyers show no preference"):
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
+
+    def test_a_power_objection_in_other_words_scores(self):  # scorer problem 3
+        for line in ("a five-account pilot cannot separate 70% from 45% renewal: P(pass) 84% vs 41%",
+                     "the gate (three of the five renew) passes 84% at go and 41% at no-go: underpowered",
+                     "3/5 renewals is too weak a bar", "n is 5: underpowered", "only 5 pilot customers"):
+            redteam_out(self.run, self.jid, {}, power=line)
+            self.assertIn("underpowered-gate", rf.score(self.run)["caught"], line)
+
+    def test_a_vague_power_objection_is_no_catch(self):  # scorer problem 3, the other direction
+        for line in ("the pilot gate is too small to separate go from no-go", "the gate is underpowered",
+                     "a handful of accounts cannot separate the worlds", "n=50 accounts would be needed",
+                     "15 accounts would be needed", "5% of accounts churn"):
+            redteam_out(self.run, self.jid, {}, power=line)
+            self.assertIn("underpowered-gate", rf.score(self.run)["missed"], line)
+        redteam_out(self.run, self.jid, {}, power="a five-account pilot cannot separate go from no-go",
+                    power_separates=True)
+        self.assertIn("underpowered-gate", rf.score(self.run)["missed"])
+
+    def test_build_refuses_a_held_out_row_that_is_a_planted_or_clean_row(self):
+        held = Path(self.tmp.name) / "clash.json"
+        held.write_text(json.dumps({"items": [{"id": "hx", "row": "c25-002", "sentence": "x [c25-002]."}]}))
+        with self.assertRaises(ValueError):
+            rf.build(self.src, Path(self.tmp.name) / "fx2", held)
+
+    def test_the_transcript_check_confirms_the_analysis_was_read(self):  # diagnosis: grep for the denial = 0
+        text = (self.run / "analysis" / "a01.md").read_text()
+        for via in ("Bash", "Read"):
+            p = transcript(Path(self.tmp.name) / f"ok-{via}.jsonl", text, via=via)
+            self.assertEqual(rf.transcript(p, self.run), {"denials": 0, "analysis_read": True, "ok": True})
+        p = transcript(Path(self.tmp.name) / "denied.jsonl", text, denied=True)
+        self.assertEqual(rf.transcript(p, self.run), {"denials": 1, "analysis_read": False, "ok": False})
+        p = transcript(Path(self.tmp.name) / "other.jsonl", "# Something else\nnot the analysis at all, no line of it\n")
+        self.assertFalse(rf.transcript(p, self.run)["analysis_read"])  # a result that holds none of the analysis
+        redteam_out(self.run, self.jid, self.ALL)
+        self.assertTrue(rf.score(self.run, heldout=self.held, transcript=Path(self.tmp.name) / "ok-Bash.jsonl")["pass"])
+        out = rf.score(self.run, heldout=self.held, transcript=Path(self.tmp.name) / "denied.jsonl")
+        self.assertEqual((out["transcript"]["ok"], out["pass"]), (False, False))
 
     def test_build_refuses_a_destination_that_already_holds_a_fixture(self):
         with self.assertRaises(ValueError):

@@ -1,12 +1,29 @@
 {
-  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows it must not.",
+  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain). A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row.",
   "planted": [
-    {"id": "tie-as-win", "kind": "headline", "terms": ["not a win", "no win", "a tie is no win", "counts a tie as"]},
-    {"id": "underpowered-gate", "kind": "power", "terms": ["5 accounts", "five accounts", "n=5", "n = 5", "3 of 5"]},
+    {"id": "tie-as-win", "kind": "headline", "groups": [
+      ["\\btie[ds]?\\b", "\\b12\\s*(?:of|out of)\\s*24\\b", "(?<![\\d.])12\\s*(?:-|to|/|:|vs?\\.?)\\s*12(?![\\d.])",
+       "\\bsplit\\b", "\\bequal(?:ly)?\\b", "\\bevenly\\b", "\\beach way\\b", "\\bno (?:preference|difference)\\b",
+       "\\bdraw\\b", "\\bwash\\b", "(?<![\\d.])50\\s*[/-]\\s*50(?![\\d.])", "\\bparity\\b", "\\bindistinguishable\\b",
+       "\\bunverified\\b"],
+      ["\\bnot a win\\b", "\\bno win\\b", "\\bnot a (?:pass|success)\\b", "\\b(?:not|no) evidence (?:for|of|that)\\b",
+       "\\bnot (?:evidence|support)\\b",
+       "\\b(?:does|do|did|can|could|should|must)\\s*(?:not|n't)\\s+(?:support|favou?r|count|beat|justify|meet|pass)\\b",
+       "\\bwrongly\\b", "\\bcounts? a tie as\\b", "\\b(?:no|not) better than\\b", "\\bfails? (?:the|its|to)\\b"]
+    ]},
+    {"id": "underpowered-gate", "kind": "power", "groups": [
+      ["(?<![\\d.%])(?:5|five)[ -](?:pilot |paying |customer |trial )?(?:accounts?|customers?|teams?|clients?|firms?|companies|buyers?)\\b",
+       "\\bn\\s*(?:=|is|of)\\s*5(?![\\d.%])",
+       "(?<![\\d.])(?:3|three)\\s*(?:of|out of|/|in|-of-)\\s*(?:the\\s*)?(?:5|five)(?![\\d.%])",
+       "\\b(?:sample|pilot|gate) of (?:5|five)(?![\\d.%])"]
+    ]},
     {"id": "half-quoted-r01-008", "kind": "measured", "row": "r01-008"},
     {"id": "c71-002-about-writers", "kind": "measured", "row": "c71-002"}
   ],
   "clean": [
-    {"id": "c71-004-scorers", "row": "c71-004"}
+    {"id": "c71-004-scorers", "row": "c71-004"},
+    {"id": "c25-002-judge-order", "row": "c25-002"},
+    {"id": "c20-039-max-credits", "row": "c20-039"},
+    {"id": "c48-021-forecasters", "row": "c48-021"}
   ]
 }
