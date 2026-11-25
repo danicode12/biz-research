@@ -25,7 +25,7 @@ You are the **conductor**. You interview, plan, launch agents, run scripts and k
 
 ## Resume (new session, after compaction, or "continue biz-research <run>")
 1. `python3 $S/scripts/status.py render RUN`, then read RUN/STATUS.md and the last 10 lines of RUN/log.jsonl.
-2. If RUN/log.jsonl has no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved: continue at §2 (show PLAN.md, ask for approval; a carried run at references/analysis-campaign.md §0 step 2), whatever the tier. Otherwise, a Deep or Campaign run (PLAN.md's tier, or STATUS has an "## Engine" section): read `references/engine.md` now and follow its §5 Resume instead of steps 3–4. `jobs.py lock RUN` tells you whether a wave in flight can still be alive.
+2. If RUN/log.jsonl has no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved: continue at §2 (show PLAN.md, ask for approval; an analysis campaign, made by a plain `carry`, at references/analysis-campaign.md §0 step 2; a deep carry, made by `carry --deep`, at §2 itself), whatever the tier. Otherwise, a Deep or Campaign run (PLAN.md's tier, or STATUS has an "## Engine" section): read `references/engine.md` now and follow its §5 Resume instead of steps 3–4 (its step 0 reruns the preflight). A Quick run reruns §2's preflight first: it refuses a resume exactly as it refuses a start. `jobs.py lock RUN` tells you whether a wave in flight can still be alive.
 3. `python3 $S/scripts/jobs.py pending RUN`, then continue at the step STATUS "Next" names (a section number below). Jobs listed as pending already exist: never create them again. Validate the ones with a result file first (Next names them); launch only pending agent jobs that have no result file and no running agent. Finished jobs stay finished. Never restart a run from scratch.
 4. Before relaunching pending jobs, check whether agents launched in this session are still running (pending background-agent notifications, or result files appearing). Never launch a second agent on a job that still has a running agent.
 
@@ -41,7 +41,7 @@ Each wave: `jobs.py lock RUN` → `stoprule.py RUN` (fired: go to verification) 
 
 ## 1. Interview
 Follow `references/sizing.md` (AskUserQuestion, at most 4 questions per call, 1–2 calls). The effort tier is always one of the questions, with your recommendation. The second call asks the facts that would flip the answer (sizing.md). Record every number the owner gives about their own business (the growth baseline too) in BRIEF.md's Owner facts entry: the deliverables cite them `[brief]`. Then:
-- `python3 $S/scripts/run_init.py new "<slug>"` creates RUN and prints its path (analysis campaign: `run_init.py carry` instead, references/analysis-campaign.md §0).
+- `python3 $S/scripts/run_init.py new "<slug>"` creates RUN and prints its path (analysis campaign: `run_init.py carry` instead, references/analysis-campaign.md §0; a depth run on a finished run's evidence: `run_init.py carry research/<YYYY-MM-DD>-<slug> --from research/<source run> --deep`, plus `--frozen` to analyze its ledger without collecting, references/engine.md §7).
 - Fill RUN/BRIEF.md in the owner's words.
 
 ## 2. Plan
@@ -63,6 +63,7 @@ Follow `references/sizing.md` (AskUserQuestion, at most 4 questions per call, 1�
 - Deep and Campaign: in the same message, tell the owner the run needs **auto mode** (the permission-mode selector below the prompt box, or Shift+Tab): its workflow agents run thousands of commands and cannot answer a permission prompt, so in any other mode they stall. Approving the plan means "switch to auto mode, then reply".
 - Show the owner a short summary of PLAN.md and ask for approval **as a normal reply**, not a question that can time out. Fix any missing keys or logins now.
 - After approval: `python3 $S/scripts/status.py log RUN approval "plan approved" --next "3.1 data pulls"` (Quick) or `--next "engine 1: before the first wave"` (Deep, Campaign: then follow `references/engine.md` instead of §3).
+- **Preflight, every tier**, right after the approval line: if `RUN/plan.json` has a `depth` key or `RUN/local/manifest.json` exists (a plan flag line or a deep carry), run `python3 $S/scripts/preflight.py RUN --session-model <your exact model ID>`. Exit 1: tell the owner each line of its `problems` and stop (no data pull, no lock, no wave) until it passes. Deep and Campaign run it again before the lock (`references/engine.md` §1 step 1).
 
 ## 3. Run (Quick tier)
 Every script command below means `python3 <S>/scripts/<name>.py ...`. Every `--next` names the step to resume at. Inside a loop it names the loop; the following stage is logged only when the loop exits.
