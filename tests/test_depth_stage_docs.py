@@ -43,16 +43,29 @@ class DepthStageDocsTest(unittest.TestCase):
 
     def test_the_red_team_section_is_general(self):  # D9 red-team diagnosis: no fixture content, a fail-closed read
         body = section((ROOT / "references" / "depth-modes.md").read_text(), "depth-redteam")
-        for gone in ("A tie is no win", "A scorer study cited about writers", "writers", "scorer"):
+        for gone in ("A tie is no win", "A scorer study cited about writers", "writers", "scorer",
+                     # review: class-level hints shaped like the fixture's planted flaws, and stale wording
+                     "not a win", "one figure of a pair", "acting in one role", "the highest number",
+                     "bracketed row ID", "three lines"):
             self.assertNotIn(gone, body)
+        self.assertIsNone(re.search(r"\bties?\b|\btied\b", body))
         # no row ID, and none of the red-team fixture's planted numbers or phrases (tests/tools/redteam_fixture.py)
         self.assertIsNone(re.search(r"\b[a-z]\d{2}-\d{3}\b", body))
         for fixture in ("12 of 24", "5 accounts", "3 of 5", "1.28", "renew", "claim verification", "Opus"):
             self.assertNotIn(fixture, body)
-        for must in ('"status": "blocked"', "refused by a permission or a classifier", '"read"', '"used"',
-                     "is not a win", "is a win", "at least 80%", "at most 20%", "verbatim",
-                     "Judge against `used`", "every row ID the analysis cites"):
+        for must in ('"status": "blocked"', "refused by a permission or a classifier", "is sent back once", '"read"',
+                     '"deltas"', '"quotes"', '"used"', "does not meet", "at least 80%", "at most 20%", "verbatim",
+                     "Judge against `used`", "redteam-inventory", "parentheses", "geography", "period", "measure",
+                     "unit", "one entry per citing sentence", "the `RUN/analysis/a<n>.md` your spec's `inputs` name",
+                     "every row ID the analysis cites", "three lists"):
             self.assertIn(must, body)
+
+    def test_the_red_team_classes_read_across_question_types(self):  # review I6
+        body = section((ROOT / "references" / "depth-modes.md").read_text(), "depth-redteam")
+        # each mismatch class has examples from more than one kind of memo, not only the fixture's AI-study kind
+        for example in ("a buyer is not a user", "a national figure read as a local one", "an old figure read as current",
+                        "a share of revenue read as a share of customers", "one segment's rate read as the whole market's"):
+            self.assertIn(example, body)
 
     def test_the_depth_stage_is_documented(self):  # D8
         eng = (ROOT / "references" / "engine.md").read_text()

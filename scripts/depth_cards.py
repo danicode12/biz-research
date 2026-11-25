@@ -604,6 +604,42 @@ def check_predict(run, job, res):
 ANALYSIS_FILE = re.compile(r"^analysis/a\d+\.md$")
 LIST_MARK = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 BLOCKED = '{"status": "blocked", "routes": ["<input>: <missing | refused: the reason shown>"]}'
+# a row ID as analyses cite it: in brackets, in parentheses or bare, and the far end of a range (x-001..019, x-001 to x-013)
+ROW_CITE = re.compile(r"(?<![\w-])((?:[a-z]\d{2,}|calc)-(\d{3,}))(?![\w-])"
+                      r"(?:\s*\.\.\s*(\d{3,})(?![\w-])"  # x-001..019: the far end shares the prefix
+                      r"|\s*(?:\.\.|–|—|\bto\b)\s*((?:[a-z]\d{2,}|calc)-\d{3,})(?![\w-]))?", re.I)
+REDTEAM_MIN = 40  # measured entries a red team owes an analysis that cites more rows than this (review I5)
+QUOTE_WORDS = 8
+ELLIPSIS = re.compile(r"\.\.\.|…")
+
+
+def cited_rows(text):
+    """Every row ID a text cites, lowercased, in order of first citation: bracketed, parenthesized or bare, plus the far
+    end of a range ("c35-001..019" cites c35-001 and c35-019; "r01-001 to r01-013" both ends)."""
+    out = []
+    for m in ROW_CITE.finditer(str(text)):
+        out.append(m.group(1).lower())
+        if m.group(3):
+            out.append(m.group(1)[:-len(m.group(2))].lower() + m.group(3).zfill(len(m.group(2))))
+        elif m.group(4):
+            out.append(m.group(4).lower())
+    return list(dict.fromkeys(out))
+
+
+def answer_section(text):
+    """The analysis's answer section: the first '## ' section whose heading names the answer, else the first '## '
+    section, else the whole text."""
+    parts = re.split(r"(?m)^##[ \t]+(.+?)[ \t]*$", str(text))
+    if len(parts) < 3:
+        return str(text)
+    for i in range(1, len(parts) - 1, 2):
+        if re.search(r"\banswer\b", parts[i], re.I):
+            return parts[i + 1]
+    return parts[2]
+
+
+def answer_rows(text):
+    return cited_rows(answer_section(text))
 
 
 def redteam_target(run, job):
@@ -623,18 +659,33 @@ def _same_file(got, want):
 
 
 def _norm(text):
-    """Text as compared with a `used` quote: no brackets, no markdown emphasis, plain quotes and dashes, one space."""
+    """Text as compared with a quote: no brackets, no markdown emphasis, plain quotes and dashes, one space."""
     t = re.sub(r"\[[^\]]*\]", " ", str(text))
-    t = t.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-",
-                                   "\u2014": "-", "\u00a0": " ", "*": " ", "`": " "}))
+    t = t.translate(str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-",
+                                   "—": "-", " ": " ", "*": " ", "`": " "}))
     t = re.sub(r"(?<!\w)_|_(?!\w)", " ", t)
     t = re.sub(r"\s+", " ", t)
     return re.sub(r"\s+([,.;:!?)])", r"\1", t).strip().lower()
 
 
-def citing_units(text, rid):
-    """The paragraphs, list items, table rows and headings of a markdown text that cite row rid, each joined into one
-    line: where the sentence citing the row lives."""
+def _parts(quote):
+    """A quote's exactly copied parts: split at an ellipsis, each normalised, without a list mark or edge punctuation."""
+    out = [LIST_MARK.sub("", _norm(x)).strip(" \"'.,;:-") for x in ELLIPSIS.split(quote)]
+    return [x for x in out if x]
+
+
+def _in_order(parts, text):
+    at = 0
+    for x in parts:
+        i = text.find(x, at)
+        if i < 0:
+            return False
+        at = i + len(x)
+    return True
+
+
+def _units(text):
+    """The paragraphs, list items, table rows and headings of a markdown text, each joined into one line."""
     units, cur = [], []
     for line in str(text).splitlines():
         s = line.strip()
@@ -649,28 +700,61 @@ def citing_units(text, rid):
             cur.append(s)
     if cur:
         units.append(" ".join(cur))
-    return [u for u in units if rid.lower() in dio.cited_in_text(u)]
+    return units
+
+
+def citing_units(text, rid):
+    """The units of a markdown text that cite row rid (in any citation form): where the sentence citing it lives."""
+    return [u for u in _units(text) if rid.lower() in cited_rows(u)]
 
 
 def used_matches(text, rid, used):
-    """True when `used` is the analysis's sentence citing row rid: found, after _norm, in a unit that cites it, and
-    at least three words long (or that whole unit), so a fragment such as a bare number never matches."""
+    """True when `used` is the analysis's sentence citing row rid: its parts (split at an ellipsis) found in order,
+    after _norm, in one unit that cites the row, each part at least three words long (or a single part that is the
+    whole unit), so a fragment such as a bare number never matches."""
     if not isinstance(used, str):
         return False
-    u = LIST_MARK.sub("", _norm(used)).strip(" \"'.,;:")
-    if not u:
+    parts = _parts(used)
+    if not parts:
         return False
     for unit in citing_units(text, rid):
         n = LIST_MARK.sub("", _norm(unit))
-        if u in n and (len(u.split()) >= 3 or u == n.strip(" \"'.,;:")):
+        whole = len(parts) == 1 and parts[0] == n.strip(" \"'.,;:-")
+        if _in_order(parts, n) and (whole or all(len(x.split()) >= 3 for x in parts)):
             return True
     return False
 
 
+def quote_problem(text, quotes):
+    """'' when `quotes` holds two or more passages copied from the analysis (8+ words each, parts split at an ellipsis
+    found in order), one of them from its answer section; else why not."""
+    if not (isinstance(quotes, list) and len(quotes) >= 2 and all(isinstance(q, str) for q in quotes)):
+        return (f'"quotes" needs two or more passages copied verbatim from the analysis, each at least {QUOTE_WORDS} '
+                "words, one of them from its answer section")
+    whole, ans = _norm(text), _norm(answer_section(text))
+    for q in quotes:
+        parts = _parts(q)
+        if sum(len(x.split()) for x in parts) < QUOTE_WORDS:
+            return f'"quotes": {q[:60]!r} is under {QUOTE_WORDS} words: copy a longer passage'
+        if not _in_order(parts, whole):
+            return f'"quotes": {q[:60]!r} is not found in the analysis: copy it verbatim (mark a cut with ...)'
+    if not any(_in_order(_parts(q), ans) for q in quotes):
+        return '"quotes": none is from the analysis\'s answer section: copy one passage from it'
+    return ""
+
+
+def redteam_inventory(text):
+    """The rows a red team owes measured entries: every row the answer section cites, and at least min_entries of the
+    rows the analysis cites (all of them when it cites REDTEAM_MIN or fewer)."""
+    rows = cited_rows(text)
+    return {"cited_rows": rows, "answer_rows": answer_rows(text), "min_entries": min(len(rows), REDTEAM_MIN)}
+
+
 def check_depth_redteam(run, job, res):
-    """R2 red team: the premortem report plus its three step-3 lines and its MAJORs, as data. Fails closed (D9
-    red-team diagnosis): a complete result must have read every input, the analysis it attacks first, and must show
-    it: a measured entry for every row ID the analysis cites, each quoting the analysis's citing sentence in `used`."""
+    """R2 red team: the premortem report plus its three step-3 lists and its MAJORs, as data. Fails closed (D9
+    red-team diagnosis, review C1): a complete result must have every input, list each as read, and show the reads
+    in a way only a reader can: delta.json's IDs, passages of the analysis, and a measured entry quoting the citing
+    sentence for every row the answer section cites and for at least min_entries of the rows the analysis cites."""
     jid = job["id"]
     outs = res.get("outputs") if isinstance(res.get("outputs"), list) else []
     if f"analysis/{jid}.redteam.md" not in outs:
@@ -679,9 +763,10 @@ def check_depth_redteam(run, job, res):
     target = redteam_target(run, job)
     if not target:
         return f"there is no analysis/a<n>.md to attack: a red team without its analysis ends blocked: {BLOCKED}"
-    if not (run / target).is_file():
-        return f"{target} does not exist: a red team without its analysis ends blocked, never complete: {BLOCKED}"
     need = list(dict.fromkeys([i for i in job.get("inputs") or [] if isinstance(i, str)] + [target]))
+    for i in need:
+        if not (run / i).is_file():
+            return f"{i} does not exist: a red team without its inputs ends blocked, never complete: {BLOCKED}"
     read = f.get("read")
     if not (isinstance(read, list) and all(isinstance(r, str) for r in read)):
         return (f'depth/redteam/{jid}.json needs "read": [every input you read in full: {", ".join(need)}]. An input '
@@ -689,6 +774,15 @@ def check_depth_redteam(run, job, res):
     if missing := [i for i in need if not any(_same_file(r, i) for r in read)]:
         return (f'"read" must list every input you read in full: missing {", ".join(missing)}. An input that is '
                 f"missing or whose read was refused ends the job blocked, never complete: {BLOCKED}")
+    if "depth/delta.json" in need:
+        ids = sorted(str(d.get("id")) for d in dio.load_dict(run / "depth" / "delta.json").get("deltas") or []
+                     if isinstance(d, dict))
+        got = f.get("deltas")
+        if not (isinstance(got, list) and sorted(str(x) for x in got) == ids):
+            return '"deltas" must list every delta ID in depth/delta.json ([] when it has none), as read there'
+    text = (run / target).read_text(encoding="utf-8", errors="replace")
+    if why := quote_problem(text, f.get("quotes")):
+        return why
     h = f.get("headline")
     if not (isinstance(h, dict) and dio.filled(h.get("line")) and dio.num(h.get("probability"))
             and 0 <= h["probability"] <= 100):
@@ -706,15 +800,20 @@ def check_depth_redteam(run, job, res):
             isinstance(m, dict) and _id(m.get("target")) and dio.filled(m.get("claim"))
             and _ids(m.get("rows")) for m in f["majors"])):
         return "majors lists each finding against a card or delta: target, claim, rows (row IDs)"
-    text = (run / target).read_text(encoding="utf-8", errors="replace")
-    cited = sorted(dio.cited_in_text(text))
+    inv = redteam_inventory(text)
     by = {}
     for m in f["measured"]:
         by.setdefault(m["cited"].strip().lower(), []).append(m)
-    if missing := [r for r in cited if r not in by]:
-        return (f"measured needs an entry for every row ID {target} cites: missing {', '.join(missing[:10])}"
-                f"{' and more' if len(missing) > 10 else ''}")
-    if bad := [r for r in cited if not any(used_matches(text, r, m.get("used")) for m in by[r])]:
+    more = f" (python3 S/scripts/depth.py redteam-inventory RUN {jid} lists them)"
+    if missing := [r for r in inv["answer_rows"] if r not in by]:
+        return (f"measured needs an entry for every row the answer section of {target} cites: missing "
+                f"{', '.join(missing[:10])}{' and more' if len(missing) > 10 else ''}{more}")
+    covered = [r for r in inv["cited_rows"] if r in by]
+    if len(covered) < inv["min_entries"]:
+        return (f"measured covers {len(covered)} of the {len(inv['cited_rows'])} rows {target} cites: write entries "
+                f"for at least {inv['min_entries']}, the answer section's rows first, then the rows its conclusions "
+                f"rest on{more}")
+    if bad := [r for r in covered if not any(used_matches(text, r, m.get("used")) for m in by[r])]:
         return (f'each measured entry copies into "used", verbatim, the sentence of {target} that cites its row: '
                 f"no entry quotes it for {', '.join(bad[:10])}{' and more' if len(bad) > 10 else ''}")
     return ""

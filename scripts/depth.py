@@ -5,6 +5,7 @@ the jobs it prints (references/engine.md §4.1b) and the existing wave loop runs
   depth.py specs RUN <step> [--out F]   write one recipe step's job specs (JSONL), refused until the step is ready
   depth.py packs RUN                    write the named packs to depth/packs/
   depth.py check RUN <card>             a card's problems, and the slot rule for the slot card
+  depth.py redteam-inventory RUN <job>  the row IDs a depth red team owes measured entries (IDs only, no text)
   depth.py memo RUN <memo.md>           the memo problems the grader must fail (exit 1 when any)
   depth.py preflight RUN --typed ...    refuse to start or resume a depth run that cannot run safely (exit 1)
 """
@@ -536,6 +537,18 @@ def status(run, today=None):
     return out
 
 
+def redteam_inventory(run, jid):
+    """What check_depth_redteam will hold a depth red team to: its analysis, the row IDs it cites (any citation form),
+    those of its answer section, and the measured entries owed. Row IDs only, never the analysis's text: the `used`
+    and `quotes` fields still need a read of the analysis."""
+    run = run_dir(run)
+    target = depth_cards.redteam_target(run, {**dio.spec(run, jid), "id": jid})
+    if not target or not (run / target).is_file():
+        raise ValueError(f"{target or 'analysis/a<n>.md'} does not exist: the red team ends blocked")
+    return {"job": jid, "analysis": target,
+            **depth_cards.redteam_inventory((run / target).read_text(encoding="utf-8", errors="replace"))}
+
+
 def check_card(run, cid):
     """A card's problems as the validators see them, plus the slot rule when it is the selected slot card."""
     run = run_dir(run)
@@ -675,6 +688,9 @@ def main(argv=None):
     sp.add_argument("step", choices=list(STEPS))
     sp.add_argument("--out")
     sub.add_parser("packs").add_argument("run")
+    ri = sub.add_parser("redteam-inventory")
+    ri.add_argument("run")
+    ri.add_argument("job")
     ck = sub.add_parser("check")
     ck.add_argument("run")
     ck.add_argument("card")
@@ -702,6 +718,12 @@ def main(argv=None):
             sys.exit(f"not ready: {e}")
         except Exception as e:  # noqa: BLE001
             _error("specs", a.run, e)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+    elif a.cmd == "redteam-inventory":
+        try:
+            out = redteam_inventory(a.run, a.job)
+        except ValueError as e:
+            sys.exit(f"redteam-inventory: {e}")
         print(json.dumps(out, indent=2, ensure_ascii=False))
     elif a.cmd == "packs":
         try:

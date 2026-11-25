@@ -59,8 +59,11 @@ class C1ValidatorTest(Base):
         self.assertIn("target (a card or delta ID", why)
 
     def test_a_red_team_major_with_a_dict_target_is_refused(self):
-        target = f"analysis/{fx.seed_a01(self.run, '# Analysis\nNo rows cited.\n')}.md"
-        body = {"read": [target], "headline": {"probability": 55, "line": "55%"}, "power": [], "measured": [],
+        text = ("# Analysis\n\n## Answer\nEnter commercial termite work in the metro within twelve months.\n\n"
+                "## Evidence\nNo rows are cited in this short analysis at all.\n")
+        target = f"analysis/{fx.seed_a01(self.run, text)}.md"
+        body = {"read": [target], "quotes": ["Enter commercial termite work in the metro within twelve months",
+                                             "No rows are cited in this short analysis at all"], "headline": {"probability": 55, "line": "55%"}, "power": [], "measured": [],
                 "majors": [{"target": {"card": self.th}, "claim": "x", "rows": ["c02-001"]}]}
         _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "redteam"},
                                lambda j: {f"analysis/{j}.redteam.md": "# Red team", f"depth/redteam/{j}.json": body})

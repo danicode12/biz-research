@@ -107,16 +107,22 @@ class Stubs:
                                                **({"rulings": [fx.ruling("d1")]} if fm == "M3" else {})}}
 
     def depth_redteam(self, jid, spec):
-        """As the section asks: read every input, then one measured entry per row the analysis cites, quoting the
-        paragraph that cites it."""
+        """As the section asks: read every input, then the inventory's rows with the units that cite them, delta.json's
+        IDs and two passages of the analysis."""
         target = depth_cards.redteam_target(self.run, spec)
         text = (self.run / target).read_text()
+        inv = depth_cards.redteam_inventory(text)
+        rows = list(dict.fromkeys(inv["answer_rows"] + inv["cited_rows"]))[:max(inv["min_entries"],
+                                                                               len(inv["answer_rows"]))]
         measured = [{"cited": r, "line": "measured: survey / treatments / metro firms / none / 40",
-                     "used": depth_cards.citing_units(text, r)[0], "mismatch": False}
-                    for r in sorted(dio.cited_in_text(text))]
+                     "used": depth_cards.citing_units(text, r)[0], "mismatch": False} for r in rows]
+        lines = [x for x in (" ".join(u.split()) for u in depth_cards._units(text)) if len(x.split()) >= 8]
+        ans = [x for x in (" ".join(u.split()) for u in depth_cards._units(depth_cards.answer_section(text)))
+               if len(x.split()) >= 8]
+        deltas = [d["id"] for d in dio.load_dict(self.run / "depth" / "delta.json").get("deltas") or []]
         return {f"analysis/{jid}.redteam.md": "# Red team\nPremortem.",
                 f"depth/redteam/{jid}.json": {
-                    "read": list(spec["inputs"]),
+                    "read": list(spec["inputs"]), "deltas": deltas, "quotes": [ans[0], lines[-1]],
                     "headline": {"probability": 55, "line": "55% that the lead option meets the win condition"},
                     "power": [{"line": "two school contracts can separate go from no-go", "separates": True}],
                     "measured": measured, "majors": []}}
@@ -151,7 +157,9 @@ class DepthDryRunTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.run = fx.make_run(self.tmp.name)
         self.agent = Stubs(self.run)
-        fx.seed_a01(self.run)
+        fx.seed_a01(self.run, "# Analysis\n\n## Answer\nEnter commercial work: commercial demand is 4.0 million a year "
+                              "[c01-001].\n\n## Evidence\n- Drywood treatments in the metro grew 12% last year "
+                              "(c02-003).\n")
 
     def tearDown(self):
         self.tmp.cleanup()

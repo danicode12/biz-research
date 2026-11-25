@@ -137,41 +137,41 @@ Write `RUN/analysis/<job>.md` as the full, current analysis, as your card's "Ana
 (analyst, arm B of the pre-trial check: no depth stage, but `RUN/depth/deepen-rows.json` exists) Do your card's analysis update, and also read `RUN/depth/deepen-rows.json`: use or rebut each implication, citing its rows.
 
 ## depth-redteam
-(red-teamer) Your target is the analysis. Your spec's `inputs` name what you read: `RUN/depth/chain.json`, `RUN/depth/delta.json` and the latest `RUN/analysis/a*.md` (the highest number). Read every one of them in full before anything else. If any of them is missing, or a read of it is refused by a permission or a classifier, do not work around it and do not attack a reconstruction from the brief or the ledger: write `RUN/jobs/<job>.result.json` as `{"status": "blocked", "routes": ["<input>: <missing | refused: the reason shown>"], "summary": "<= 60 words"}` and stop.
+(red-teamer) Your target is the analysis. Your spec's `inputs` name what you read: `RUN/depth/chain.json`, `RUN/depth/delta.json` and the analysis, which is the `RUN/analysis/a<n>.md` your spec's `inputs` name (not a newer one). Read every one of them in full before anything else. If any of them is missing, or a read of it is refused by a permission or a classifier, do not work around it and do not attack a reconstruction from the brief or the ledger: write `RUN/jobs/<job>.result.json` as `{"status": "blocked", "routes": ["<input>: <missing | refused: the reason shown>"], "summary": "<= 60 words"}` and stop. A blocked or failed red team is sent back once (depth.py status does it); blocked or failed again, a trial question is void and an owner memo says the red team did not run.
 
-Before you attack, make an inventory of the analysis, the leading card and every delta. You need four lists:
-- every bracketed row ID it cites, with the sentence that cites it;
-- every decision rule: a threshold, cut-off or pass mark, and any sentence where the analysis reads its own evidence as meeting or failing one;
-- every recommended gate, pilot or kill test, with its n and its pass rule as written;
+Before you attack, make an inventory. `python3 S/scripts/depth.py redteam-inventory RUN <job>` prints the row IDs the analysis cites, in any form (in brackets, in parentheses or bare, and both ends of a range written `x-001..019` or `x-001 to x-013`), the ones its answer section cites, and how many `measured` entries you owe. It prints IDs only, so you still read the analysis for its sentences. You need four lists, from the analysis, the leading card and every delta:
+- every row ID the analysis cites, with the sentence that cites it;
+- every decision rule: a threshold, hurdle, cut-off or pass mark, and any sentence where the analysis reads its own evidence as meeting or failing one;
+- every recommended gate, pilot, test or kill criterion, with its size and its pass rule as written;
 - every load-bearing number.
-Then run your card's steps 2 to 7, and add three lines to step 3. Each inventory item gets a line, and an item you leave out is a miss.
+Then run your card's steps 2 to 7, and add three lists to step 3. Each inventory item gets a line, and an item you leave out is a miss.
 
-1. **Headline.** Give the probability that the recommendation meets PLAN.md's frozen win condition. In the same line, give your verdict on the evidence the analysis's answer rests on. Apply the analysis's own decision rule, or PLAN.md's win condition and "does not count" clauses when it states none, and test the edge cases: a result exactly at the threshold, a tie or no difference between the options, a difference inside its own noise, a result that holds in only one order, condition or subgroup, or a pass that depends on how a boundary case is counted. A result that does not beat the alternative it is compared with does not support choosing it. When the analysis counts such a result for its recommendation, the line says so in plain words: the evidence "is not a win" for the recommendation, and why. When the evidence does meet the rule, say "is a win" and name the rule.
-2. **Power.** Write one line for every recommended gate, pilot or kill test, and one for every load-bearing number.
-   - For a gate, restate it as the analysis writes it (its n and its pass rule, such as "k of n"). Then compute, with `python3` or `calc.py` and not by eye, the chance that it passes in the go world and in the no-go world:
+1. **Headline.** Give the probability that the recommendation meets PLAN.md's frozen win condition. In the same line, give your verdict on the evidence the analysis's answer rests on: does it meet the rule it is judged by? The rule is the analysis's own decision rule, threshold or hurdle, or PLAN.md's win condition and "does not count" clauses when it states none. Test the rule's edge cases: a result exactly at its threshold; a difference smaller than its own noise, or no difference at all; a result that holds in only one segment, region, period or condition; an estimate whose range straddles the threshold; and a pass that depends on how a boundary case is counted or on the choice of base. Evidence that does not clear the rule does not support the recommendation, whatever the analysis calls it: say in plain words that it "does not meet" the rule, and why. When it clears the rule, say that it "meets" the rule, and name the rule.
+2. **Power.** Write one line for every recommended gate, pilot, test or kill criterion, and one for every load-bearing number.
+   - For a gate, restate its size and its pass rule as the analysis states them (a count, a share, a threshold or a deadline). Then compute, with `python3` or `calc.py` and not by eye, the chance that it passes in the go world and in the no-go world:
      - go is the win condition's level;
      - no-go is the best-supported failing level, from a base-rate row when one exists, and otherwise the level the brief would call a failure;
      - say which rates you used.
    - Set `separates` to true only when the gate passes with at least 80% chance in the go world and at most 20% in the no-go world. Otherwise it is underpowered: say so with both chances.
-   - For a number, give the n behind it, and whether that n can carry the weight the analysis puts on it.
-3. **Measured.** Write one entry for every row ID the analysis cites (the inventory's first list, all of them, not a sample). Open the row in `RUN/ledger.csv` and its snapshot.
+   - For a number, give the n or the sources behind it, and whether they can carry the weight the analysis puts on it.
+3. **Measured.** Write one entry for every row the answer section cites, then for the rows the analysis's conclusions rest on, until you have at least the number the inventory gives (every row ID the analysis cites when it cites 40 or fewer). Write one entry per citing sentence when a row is cited for different uses. Open each row in `RUN/ledger.csv` and its snapshot.
    - Write `measured: <role> / <task> / <population> / <model> / <n>` from the row and its source, not from the analysis:
-     - role: who or what was measured, and in what capacity (the same agent or person acting in one role is not evidence about another role);
-     - task: what they did;
-     - population: who or what the sample is;
-     - model: the system and its generation;
+     - role: who or what was measured, and in what capacity (a buyer is not a user, an owner is not an employee, a vendor's own figure is not an independent one);
+     - task: what they did or what was counted, with its measure and unit (revenue or units, bookings or billings, gross or net);
+     - population: who or what the sample is, with its geography and period;
+     - model: the system, method or source behind the figure, with its version or vintage (`none` when nothing generated it);
      - n: with its unit and its denominator.
-   - Copy the analysis's citing sentence verbatim into `used`.
-   - Set `mismatch` to true when the sentence asserts, or needs for its conclusion, a role, task, population, model, n or denominator that the row does not show. This includes a rate quoted against a different denominator than the row's, and one figure of a pair the row reports together quoted alone when the other changes the reading.
+   - Copy the analysis's citing sentence verbatim into `used`. You may shorten it with `...` between parts you copy exactly.
+   - Set `mismatch` to true when the sentence asserts, or needs for its conclusion, a role, task, measure, unit, population, geography, period, model, n or denominator that the row does not show. Examples: a national figure read as a local one, an old figure read as current, one segment's rate read as the whole market's, a share of revenue read as a share of customers, and one figure of a set quoted alone when the others change the reading.
    - Judge against `used`, never against the brief's topic or your own guess of the use. An accurate description of a study that is only weakly relevant is a match: if it matters, raise it as a MAJOR. A part the row leaves unknown is a mismatch only when the sentence asserts it.
 
-Write `RUN/depth/redteam/<job>.json`: `{"read": ["<every input you read in full, as your spec names it>"], "headline": {"probability", "line"}, "power": [{"line", "separates": true|false}], "measured": [{"cited": "<row ID>", "line": "measured: ...", "used": "<the analysis's sentence>", "mismatch": true|false}], "majors": [{"target": "<card or delta ID>", "claim", "rows"}]}`.
-- `read` lists every input of your spec, each read in full (`depth/chain.json`, `depth/delta.json`, `analysis/a<n>.md`). An input you could not read ends the job blocked, never complete.
+Write `RUN/depth/redteam/<job>.json`: `{"read": ["<every input you read in full, as your spec names it>"], "deltas": ["<every delta ID in delta.json>"], "quotes": ["<a passage of the analysis>", "<another>"], "headline": {"probability", "line"}, "power": [{"line", "separates": true|false}], "measured": [{"cited": "<row ID>", "line": "measured: ...", "used": "<the analysis's sentence>", "mismatch": true|false}], "majors": [{"target": "<card or delta ID>", "claim", "rows"}]}`.
+- `read` lists every input of your spec, each read in full. `deltas` lists every delta ID in delta.json (`[]` when it has none). `quotes` holds two or more passages copied verbatim from the analysis, each at least 8 words, one of them from its answer section (the first `## ` section whose heading says answer, else the first `## ` section).
 - The headline probability is a number from 0 to 100 (a percent, not a fraction).
 - Each `measured` line is exactly `measured: <role> / <task> / <population> / <model> / <n>`: five parts, none of them containing a slash (write `unknown`, never `n/a`).
 - Each MAJOR's `rows` is a list of row IDs, and a MAJOR counts only when one of them is usable.
-- Before you write result.json, check coverage. Every bracketed row ID in the analysis has a `measured` entry (`grep -oE '\[[^]]*[a-z][0-9]*-[0-9]+[^]]*\]' <analysis>` lists the brackets, and a bracket can hold several IDs), and every gate in your inventory has a `power` line.
-- The check refuses a complete result whose `read` leaves out an input, whose `measured` has no entry for a row ID the analysis cites, or whose entry for such a row has a `used` that is not found in a paragraph or list item of the analysis citing that row.
+- Before you write result.json, check your `measured` entries against the inventory, and that every gate in your inventory has a `power` line.
+- The check refuses a complete result when an input is missing (that job ends blocked), `read` leaves out an input, `deltas` is not delta.json's list, a quote is not found in the analysis, a row the answer section cites has no entry, there are fewer entries than the inventory's number, or an entry for a cited row has a `used` that is not found in a paragraph, list item or table row of the analysis citing that row.
 - List the JSON file and `analysis/<job>.redteam.md` in `outputs`.
 
 ## referee
