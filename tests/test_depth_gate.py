@@ -290,9 +290,13 @@ class SwapTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.run = fx.make_run(self.tmp.name)
         self.cons, (self.t1, self.t2, self.t3) = fx.seed_cards(self.run, ("else", "defer", "contrarian"))
+        self.select([self.t1, self.t2, self.t3, self.cons], {self.t1: [3, 1], self.t2: [3, 1], self.t3: [3, 1],
+                                                              self.cons: [3, 1]})
+
+    def select(self, order, scores):
         dio.dump(dio.ddir(self.run) / "selection.json",
-                 {"top": self.t1, "slot": self.t2, "consensus": self.cons,
-                  "order": [self.t1, self.t2, self.t3, self.cons]})
+                 {"top": self.t1, "slot": self.t2, "consensus": self.cons, "order": order,
+                  "scores": {c: {"score": v} for c, v in scores.items()}})
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -316,18 +320,39 @@ class SwapTest(unittest.TestCase):
         self.assertEqual(sw["lead"], self.t1)
         self.assertFalse(sw["swapped"])
         self.assertIsNone(sw["promoted"])
+        m4 = depth_gate.majors(self.run)[0]["id"]
+        self.assertEqual(sw["slot_failures"], [m4])
+        self.assertEqual(sw["reasons"], ["rederive:recommendation", f"slot-failed:{m4}"])
 
     def test_the_rederiver_recommending_the_slot_card_swaps(self):
         self.rederive(self.t2)
         sw = depth_gate.swap(self.run)
         self.assertEqual((sw["lead"], sw["swapped"], sw["reasons"]), (self.t2, True, ["rederive:recommendation"]))
 
-    def test_when_both_cards_fail_the_next_card_is_promoted(self):
-        fx.seed_referee(self.run, "M4", majors=[major(self.t1)])
-        fx.seed_referee(self.run, "M6", majors=[major(self.t2)])
+    def test_when_both_cards_fail_the_next_card_in_the_tier_is_promoted(self):
+        m4 = fx.seed_referee(self.run, "M4", majors=[major(self.t1)])
+        m6 = fx.seed_referee(self.run, "M6", majors=[major(self.t2)])
         sw = depth_gate.swap(self.run)
         self.assertEqual((sw["lead"], sw["promoted"], sw["swapped"]), (self.t3, self.t3, True))
         self.assertFalse(sw["consensus_leads"])
+        self.assertEqual(sw["slot_failures"], [f"referee:M6:{m6}:1"])
+        self.assertEqual(sw["reasons"], [f"referee:M4:{m4}:1", f"slot-failed:referee:M6:{m6}:1"])
+
+    def test_promotion_never_leaves_the_top_cards_tier(self):  # review repro (tiercheck.py)
+        self.select([self.t1, self.t2, self.cons, self.t3], {self.t1: [3, 1], self.t2: [3, 1], self.cons: [3, 1],
+                                                              self.t3: [1, 0]})
+        fx.seed_referee(self.run, "M4", majors=[major(self.t1)])
+        fx.seed_referee(self.run, "M6", majors=[major(self.t2)])
+        sw = depth_gate.swap(self.run)
+        self.assertEqual((sw["lead"], sw["promoted"], sw["consensus_leads"]), (self.cons, None, True))
+
+    def test_promotion_never_goes_below_the_consensus_cards_score(self):
+        self.select([self.t1, self.t2, self.t3, self.cons], {self.t1: [3, 1], self.t2: [3, 1], self.t3: [3, 1],
+                                                              self.cons: [4, 0]})
+        fx.seed_referee(self.run, "M4", majors=[major(self.t1)])
+        fx.seed_referee(self.run, "M6", majors=[major(self.t2)])
+        sw = depth_gate.swap(self.run)
+        self.assertEqual((sw["lead"], sw["promoted"], sw["consensus_leads"]), (self.cons, None, True))
 
     def test_a_second_sweep_failure_of_the_top_card_swaps(self):
         j = self.sweep2(self.t1)

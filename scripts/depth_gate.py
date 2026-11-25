@@ -1,6 +1,7 @@
 """Derived depth state (blueprint v4 R1.12, R2, §7.1): the flags analyze:redteam must answer, the credited-departure
-gate, the swap, the per-origin hits, the quorums, and whether the stage was consumed. Pure functions of the files on
-disk: depth.py status writes them, so two calls in a row write the same bytes."""
+gate, the swap, the per-origin hits, the quorums, and whether the stage was consumed. Derived from the files on disk
+and deterministic, so two depth.py status calls in a row write the same bytes. Not strictly pure: dio.ledger reads
+through cards.fresh_ledger, which re-merges ledger.csv when an evidence shard is newer."""
 import depth_io as dio
 import depth_rank
 import jobs
@@ -198,6 +199,7 @@ def gate(run, answers=None, keys=None):
             "d": len(done) == 3 and all(pm.get((did, s)) is False for s in done),
             "e": bool(prem) and all(dio.usable(led, x) and dio.verified(led, x) and led[x].get("type") != "INFERENCE"
                                     for x in prem),
+            # Conductor ruling 2026-11-25: red-team MAJORs count in (f) as well as referee ones (row-backed and rejectable, so stricter is the safe direction).
             "f": not any(m["target"] in mine and standing(m, led, answers) for m in mj),
         }
         out.append({"id": did, "origin": d.get("origin"), "card": d.get("card"), "conditions": cond,
@@ -227,8 +229,10 @@ def swap(run, keys=None):
     """depth/swap.json (R2 swap rule), at most one swap: the top card fails on a row-backed MAJOR (M4, M6 or the red
     team) that analyze:redteam did not reject with a row, or on its second sweep; or the re-deriver recommends the slot
     card unrejected. Then the slot card leads. If the slot card failed too and so did the top card, the next card in the
-    order is promoted (its second sweep counts); if none remains, the consensus card leads and the memo says so. A
-    failed slot card with a sound top card leaves the top card leading."""
+    order is promoted (its second sweep counts), only from the top card's tier (the same score in selection.json) and
+    never below the consensus card's score; if none remains, the consensus card leads and the memo says so. A failed
+    slot card with a sound top card leaves the top card leading. reasons ends with 'slot-failed:<its failures>' when the
+    slot card failed and a swap was due."""
     run = run_dir(run)
     keys = dio.keyed(run) if keys is None else keys
     sel = dio.load_dict(dio.ddir(run) / "selection.json")
@@ -252,16 +256,31 @@ def swap(run, keys=None):
         p1 = dio.load_dict(dio.ddir(run) / "rederive" / f"{j}.phase1.json")
         if p1.get("card") == slot and not rejected(answers, "rederive:recommendation", led):
             why.append("rederive:recommendation")
+    cons = sel.get("consensus")
+    sc = sel.get("scores") if isinstance(sel.get("scores"), dict) else {}
+
+    def score(cid):
+        s = (sc.get(cid) or {}).get("score") if isinstance(sc.get(cid), dict) else None
+        return s if isinstance(s, list) else None
+
+    def in_tier(cid):  # the failed top card's tier, never below the consensus card
+        s, floor = score(cid), score(cons)
+        return s is not None and s == score(top) and (floor is None or s >= floor)
+
+    slot_failed = failures(slot) if slot else []
     lead, promoted = top, None
     if why:
-        if slot and not failures(slot):
+        if slot and not slot_failed:
             lead = slot
         elif top_failed:  # both cards failed; a failed slot card alone leaves the top card leading
-            promoted = next((c for c in sel.get("order") or [] if c not in (top, slot, sel.get("consensus"))
+            promoted = next((c for c in sel.get("order") or [] if c not in (top, slot, cons) and in_tier(c)
                              and not failures(c)), None)
-            lead = promoted or sel.get("consensus")
+            lead = promoted or cons
+        if slot_failed:
+            why.append(f"slot-failed:{','.join(slot_failed)}")
     return {"top": top, "slot": slot, "lead": lead, "swapped": lead != top, "reasons": why, "promoted": promoted,
-            "consensus_leads": bool(why) and lead == sel.get("consensus") and top != sel.get("consensus")}
+            "slot_failures": slot_failed,
+            "consensus_leads": bool(why) and lead == cons and top != cons}
 
 
 def hits(run, keys=None):
