@@ -252,7 +252,8 @@ def s_predict(run, keys):
     if not any(dio.credit_origin(d.get("origin")) for d in depth_gate.deltas(run, keys)):
         return []
     q, cons = decision_question(run), depth_gate.baseline(run, keys)
-    return [{"mode": "predict", "key": f"depth:predict:{n}", "question": q, "inputs": [f"depth/cards/{cons}.json"],
+    card = dio.load_dict(dio.ddir(run) / "cards" / f"{cons}.json")  # in the spec: the sample never opens RUN/depth/
+    return [{"mode": "predict", "key": f"depth:predict:{n}", "question": q, "consensus_card": card,
              "model": dio.MODEL, "budget": dict(SMALL)} for n in range(1, depth_gate.PREDICTORS + 1)]
 
 
@@ -456,6 +457,32 @@ def redteam_retry(run, keys):
     return {**rt, "retry": "sent back"}
 
 
+PREDICT_SENT_BACK = "sent back: predict sample "
+
+
+def predict_retry(run, keys):
+    """Review M6: a predict sample (key depth:predict:<n>) that ended failed, blocked or not_found is sent back exactly
+    once, as the depth red team is (redteam_retry): one lost sample would leave gate (d) false for every delta. Its
+    spec gains a `sent back:` hint, so it is pending and the next wave relaunches it. Returns the jobs sent back."""
+    run = run_dir(run)
+    out = []
+    for n in range(1, depth_gate.PREDICTORS + 1):
+        jid = keys.get(f"depth:predict:{n}")
+        state = dio.job_state(run, jid) if jid else None
+        if state not in depth_gate.FAILED:
+            continue
+        spec = jobs._spec(run, jid)
+        hints = [h for h in spec.get("hints") or [] if isinstance(h, str)] if isinstance(spec.get("hints"), list) else []
+        if any(h.startswith(PREDICT_SENT_BACK) for h in hints):
+            continue  # spent: it stays failed and (d) stays false
+        why = _redteam_end(run, jid, state)
+        spec["hints"] = hints + [f"{PREDICT_SENT_BACK}{state}: {why}. Answer from your spec alone"]
+        write_atomic(run / "jobs" / f"{jid}.json", json.dumps(spec, indent=2, ensure_ascii=False))
+        log_event(run, "depth", f"{jid}: predict sample ended {state} ({why}): sent back once")
+        out.append(jid)
+    return out
+
+
 def _redteam_spent(run, keys):
     rt = _redteam_state(run, keys)
     return rt if rt and rt["retry"] == "spent" else None
@@ -564,6 +591,7 @@ def specs(run, step, out=None):
     run = run_dir(run)
     keys = dio.keyed(run)
     redteam_retry(run, keys)  # a blocked or failed depth red team runs once more before any step after it
+    predict_retry(run, keys)  # and a failed predict sample, before predict-match is made without it
     if why := ready(run, step, keys):
         raise ValueError(why)
     if step in ("reconcile", "consensus", "inherited", "theses", "deepen", "rederive"):
@@ -587,6 +615,7 @@ def status(run, today=None):
     d = dio.ddir(run)
     keys = dio.keyed(run)
     rt = redteam_retry(run, keys)
+    predict_retry(run, keys)
     if dio.key_state(run, "analyze:reconcile", keys) in depth_gate.FAILED:
         dio.dump(d / "reconcile.json", {"status": "not run"})
     sel = depth_rank.select(run, keys, today)  # ValueError on an unreadable selection.json: main prints it

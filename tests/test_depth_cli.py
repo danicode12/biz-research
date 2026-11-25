@@ -141,8 +141,10 @@ class SpecsTest(unittest.TestCase):
         fx.seed_referee(self.run, "M3", [fx.ruling("d1", absent=False), fx.ruling("d2", material=False)])
         specs = depth.s_predict(self.run, dio.keyed(self.run))
         self.assertEqual([s["key"] for s in specs], ["depth:predict:1", "depth:predict:2", "depth:predict:3"])
+        card = dio.load_dict(self.run / "depth" / "cards" / f"{cons}.json")
         for s in specs:  # only the decision question and the consensus card: never a delta's question or claim
-            self.assertEqual(s["inputs"], [f"depth/cards/{cons}.json"])
+            self.assertEqual(s["consensus_card"], card)  # in the spec: the sample never opens RUN/depth (review M5)
+            self.assertNotIn("inputs", s)
             self.assertEqual(s["question"], "- Decision: enter commercial termite work in 2027, or not.\n"
                                             "- Win condition: two school contracts.")
             for d in dio.load_dict(self.run / "depth" / "delta.json")["deltas"]:
@@ -153,6 +155,30 @@ class SpecsTest(unittest.TestCase):
         (pm,) = depth.s_predict_match(self.run, dio.keyed(self.run))
         samples = [dio.keyed(self.run)[f"depth:predict:{n}"] for n in (1, 2, 3)]
         self.assertEqual(pm["pairs"], [{"delta": d, "sample": s} for d in ("d1", "d2") for s in samples])
+
+    def test_predict_is_refused_without_a_decision_question(self):  # review M8
+        cons, (th, *_) = fx.seed_cards(self.run, ("else", "defer", "anomaly"))  # every quorum met
+        fx.seed_rank(self.run, [[], []])
+        fx.seed_chain(self.run, cons, th)
+        with mock.patch.object(depth, "settled", return_value=True):  # the recipe before the chain, done
+            self.assertIn("no decision question", depth.ready(self.run, "predict"))  # no Frozen question, no brief
+            fx.write(self.run, "BRIEF.md", "# Brief\n- **Decision this research feeds:** enter commercial work?\n")
+            self.assertEqual(depth.ready(self.run, "predict"), "")
+
+    def test_a_failed_predict_sample_is_sent_back_once(self):  # review M6: one failure would zero (d) for all
+        cons, (th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, cons, th)
+        ok = fx.seed_predict(self.run, [], stated=(False, False))
+        bad = fx.seed_failed(self.run, "redteam", {"mode": "predict", "key": "depth:predict:3", "question": "q"})
+        keys = dio.keyed(self.run)
+        self.assertEqual(depth.predict_retry(self.run, keys), [bad])
+        self.assertEqual(dio.job_state(self.run, bad), "pending")
+        self.assertTrue(any(h.startswith(depth.RT_SENT_BACK.replace("depth red team", "predict sample"))
+                            for h in dio.spec(self.run, bad)["hints"]))
+        self.assertEqual([dio.job_state(self.run, j) for j in ok], ["complete", "complete"])
+        jobs.fail(self.run, bad, "stub: failed again")
+        self.assertEqual(depth.predict_retry(self.run, dio.keyed(self.run)), [])  # spent: it stays failed
+        self.assertEqual(dio.job_state(self.run, bad), "failed")
 
     def test_no_predict_samples_when_no_delta_passes_a(self):
         cons, (th,) = fx.seed_cards(self.run)

@@ -34,8 +34,12 @@ def answer(run, fid, rows, key="analyze:redteam"):
                             {"flag": fid, "status": "rejected", "rows": rows, "note": "stub"}]}})
 
 
-def major(target, rank=1, rows=("c02-002",)):
-    return {"rank": rank, "target": target, "claim": "stub", "rows": list(rows)}
+def major(target, rank=1, rows=("c02-002",), disputes=None, claim="stub"):
+    """A referee MAJOR; disputes None leaves the stance field out (a v1.2 file: (f) then fails closed)."""
+    m = {"rank": rank, "target": target, "claim": claim, "rows": list(rows)}
+    if disputes is not None:
+        m["disputes"] = list(disputes)
+    return m
 
 
 class GateV13Test(unittest.TestCase):
@@ -200,32 +204,69 @@ class GateTest(unittest.TestCase):
         fx.seed_predict(self.run, "d1")
         self.assertEqual(self.credited(), ["d1"])
 
-    def test_a_card_major_on_the_deltas_premise_rows_blocks_credit(self):  # v1.3 (f): scoped to the premise rows
+    def test_a_card_major_that_disputes_the_delta_blocks_credit(self):  # v1.3 review: stance, scoped to its card
         fx.seed_chain(self.run, self.cons, self.th)
         fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
-        m6 = fx.seed_referee(self.run, "M6", majors=[major(self.th, rows=("c02-003",))])  # d1's premise row
+        m6 = fx.seed_referee(self.run, "M6", majors=[major(self.th, rows=("c02-002",), disputes=["d1"])])
         fx.seed_predict(self.run, "d1")
         self.assertEqual(self.credited(), [])
-        answer(self.run, f"referee:M6:{m6}:1", ["c02-002"])
+        answer(self.run, f"referee:M6:{m6}:1", ["c02-003"])
         self.assertEqual(self.credited(), ["d1"])
 
-    def test_a_card_major_that_names_no_premise_row_does_not_block(self):  # v1.3 (f), D9 d2/d3/d5: reverses the
-        # conductor ruling that a card's MAJORs block all of its deltas
+    def test_a_card_major_that_agrees_with_the_delta_does_not_block(self):  # D9 d2: M6 r03:3 on o04 argues d2's
+        # own point (fumigation is ineffective) from d2's premise rows, and disputes no delta
         fx.seed_chain(self.run, self.cons, self.th)
         fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
-        fx.seed_referee(self.run, "M6", majors=[major(self.th, rows=("c02-002",))])  # not d1's premise (c02-003)
+        fx.seed_referee(self.run, "M6", majors=[major(
+            self.th, rows=("c02-003",), disputes=[],
+            claim="drywood growth (c02-003) is real, so the card's residential sizing undersells it")])
         fx.seed_predict(self.run, "d1")
         self.assertEqual(self.credited(), ["d1"])
 
-    def test_a_major_whose_claim_cites_a_premise_row_blocks_credit(self):  # v1.3 (f): rows or claim, any target
+    def test_a_card_major_without_a_stance_blocks_every_delta_of_its_card(self):  # fail closed: a missing stance
+        # disputes; a v1.2 file blocks as v1.2 did, whatever rows it cites
+        fx.seed_chain(self.run, self.cons, self.th, deltas=[fx.delta("d1", self.th), fx.delta("d2", self.th)])
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1"), fx.ruling("d2")])
+        fx.seed_referee(self.run, "M6", majors=[major(self.th, rows=("c02-002",))])
+        fx.seed_predict(self.run, ["d1", "d2"])
+        self.assertEqual(self.credited(), [])
+        for bad in ("d1", ["D1", 5], {"d1": True}):  # not a list of strings: fail closed too
+            with self.subTest(disputes=bad):
+                j = dio.keyed(self.run)["referee:M6"]
+                f = dio.load_dict(self.run / "depth" / "referees" / f"{j}.json")
+                f["majors"][0]["disputes"] = bad
+                dio.dump(self.run / "depth" / "referees" / f"{j}.json", f)
+                self.assertEqual(self.credited(), [])
+
+    def test_a_major_disputes_only_the_deltas_it_names(self):
+        fx.seed_chain(self.run, self.cons, self.th, deltas=[fx.delta("d1", self.th), fx.delta("d2", self.th)])
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1"), fx.ruling("d2")])
+        fx.seed_referee(self.run, "M4", majors=[major("d2", rows=("c02-003",), disputes=["d2"])])  # d1's row too
+        fx.seed_predict(self.run, ["d1", "d2"])
+        self.assertEqual(self.credited(), ["d1"])
+
+    def test_a_major_on_the_consensus_card_never_blocks_a_delta(self):  # D9 d3: red team r04:1 on j01 makes d3's
+        # own point (the price is per month) from d3's premise rows
         fx.seed_chain(self.run, self.cons, self.th)
         fx.seed_referee(self.run, "M3", [fx.ruling("d1")])
-        fx.seed_done(self.run, "redteam", {"mode": "depth-redteam", "key": "redteam"},
-                     lambda j: {f"depth/redteam/{j}.json": {"majors": [
-                         {"target": self.cons, "claim": "the survey (C02-003) counts treatments, not revenue",
-                          "rows": ["c02-002"]}]}})
+        rt = fx.seed_done(self.run, "redteam", {"mode": "depth-redteam", "key": "redteam"})
+        fx.seed_predict(self.run, "d1")
+        for disputes in (None, ["d1"]):  # a stance naming another card's delta is out of its scope
+            with self.subTest(disputes=disputes):
+                body = {"target": self.cons, "claim": "the consensus misreads the survey (c02-003): drywood grows",
+                        "rows": ["c02-003"], **({"disputes": disputes} if disputes is not None else {})}
+                dio.dump(self.run / "depth" / "redteam" / f"{rt}.json", {"majors": [body]})
+                self.assertEqual(len(depth_gate.majors(self.run)), 1)
+                self.assertEqual(self.credited(), ["d1"])
+
+    def test_an_m3_major_ruling_with_rows_blocks_until_rejected(self):  # v1.3 review I1: M3's per-delta objection
+        fx.seed_chain(self.run, self.cons, self.th)
+        fx.seed_referee(self.run, "M3", [{**fx.ruling("d1", major=True), "major_rows": ["c02-002"]}])
         fx.seed_predict(self.run, "d1")
         self.assertEqual(self.credited(), [])
+        self.assertIn("referee:M3:ruling:d1", {f["id"] for f in depth_gate.build_flags(self.run)})
+        answer(self.run, "referee:M3:ruling:d1", ["c02-003"])
+        self.assertEqual(self.credited(), ["d1"])
 
     def test_a_row_backed_major_on_another_card_does_not_block(self):
         fx.seed_chain(self.run, self.cons, self.th)

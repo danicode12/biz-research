@@ -20,7 +20,10 @@ from pathlib import Path
 
 STRIP_SECTIONS = ("method", "what changed since the last version")
 ARTEFACTS = ("found nothing beyond the expert default", "depth stage not consumed",
-             "supersession and program status not swept", "the consensus card leads")
+             "supersession and program status not swept", "the consensus card leads",
+             # scripts/depth_memo.py CHANGED (copied: the tool stays stdlib-only); the memo names the change in the same
+             # sentence, so dropping the sentence drops the card ID and the step with it
+             "the depth stage changed the expert default's recommendation, with no credited novel departure")
 TAG = re.compile(r"\[delta:([a-z0-9]+)\]")
 LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")  # a Markdown link keeps its text, loses its URL
 BRACKETS = re.compile(r"[ \t]*\[([^\[\]\n]*)\]")  # one balanced bracket on one line; an unbalanced [ stays literal
@@ -78,7 +81,7 @@ def _clean(unit, removed=None):
     parts = SENTENCE.split(unit)
     kept = []
     for i in range(0, len(parts), 2):
-        if any(a in parts[i].lower() for a in ARTEFACTS):
+        if any(a in parts[i].lower().replace("\u2019", "'") for a in ARTEFACTS):
             removed.append(parts[i])
         else:
             kept.append((parts[i], parts[i + 1] if i + 1 < len(parts) else ""))

@@ -189,9 +189,14 @@ class OpeningTest(unittest.TestCase):
         p = self.probs(f"# Memo\n\n{depth_memo.CHANGED[0].upper()}{depth_memo.CHANGED[1:]}.\n\n## Answer\nNo.\n")
         self.assertEqual([x["kind"] for x in p], ["unfixable", "writing"])  # the change is not named
         self.assertIn(cons, p[1]["note"])
-        p = self.probs(f"# Memo\n\n{depth_memo.CHANGED}: the expert default (card {cons}) entered commercial work; "
+        p = self.probs(f"# Memo\n\n{depth_memo.CHANGED}. The expert default (card {cons}) entered commercial work; "
                        "the referees withdrew it.\n\n## Answer\nDo not enter.\n")
-        self.assertEqual([x["kind"] for x in p], ["unfixable"])
+        self.assertEqual([x["kind"] for x in p], ["unfixable", "writing"])  # named, but not in the line's sentence,
+        # so the blind normalizer (precheck ARTEFACTS) would leave the card ID behind
+        for line in (depth_memo.CHANGED, depth_memo.CHANGED.replace("'", "\u2019")):  # a typographic apostrophe
+            p = self.probs(f"# Memo\n\n{line}: the expert default (card {cons}) entered commercial work; "
+                           "the referees withdrew it.\n\n## Answer\nDo not enter.\n")
+            self.assertEqual([x["kind"] for x in p], ["unfixable"])
 
     def test_a_lead_card_with_another_position_changes_the_recommendation(self):
         cons, th = self.changed_stage(answer="kept", top=None)
@@ -199,8 +204,13 @@ class OpeningTest(unittest.TestCase):
         self.assertEqual(depth.status(self.run)["memo_first_line"], depth_memo.NOTHING)
         dio.dump(self.run / "depth" / "selection.json", {"top": th, "slot": None, "consensus": cons,
                                                          "order": [th, cons]})
-        self.assertEqual(depth_gate.recommendation_change(self.run), {"from": cons, "to": th, "by": [f"lead:{th}"]})
+        self.assertEqual(depth_gate.recommendation_change(self.run), {"from": cons, "to": th, "by": [f"rank:{th}"]})
         self.assertEqual(depth.status(self.run)["memo_first_line"], depth_memo.CHANGED)
+        dio.dump(self.run / "depth" / "selection.json", {"top": cons, "slot": th, "consensus": cons,
+                                                         "order": [cons, th]})
+        fx.seed_referee(self.run, "M4", majors=[{"rank": 1, "target": cons, "claim": "x", "rows": ["c02-002"],
+                                                 "disputes": []}])
+        self.assertEqual(depth_gate.recommendation_change(self.run)["by"], [f"swap:{th}"])  # M2: what moved it
 
     def test_a_lead_card_holding_the_consensus_position_changes_nothing(self):
         cons, th = self.changed_stage(answer="kept")

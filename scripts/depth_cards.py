@@ -317,7 +317,7 @@ def check_deepen(run, job, res):
 
 def check_chain(run, job, res):
     """R1.11: the chains of the two selected cards and the consensus control, with weakest joints and assumption
-    sections; delta.json lists each non-consensus claim absent from the developed consensus chain."""
+    sections; delta.json lists each non-consensus claim absent from the consensus card."""
     sel = dio.load_dict(dio.ddir(run) / "selection.json")
     if not sel:
         return "no depth/selection.json yet: the chain runs after the selection"
@@ -576,9 +576,36 @@ def check_predict_match(run, job, res):
             return f"{d}/{s}: stated true|false, and a stated match quotes the sample"
         if m["stated"]:
             imps = dio.load_dict(dio.ddir(run) / "predict" / f"{s}.json").get("implications")
-            if not any(_norm(m["quote"]) in _norm(i) for i in imps or [] if isinstance(i, str)):
+            imps = imps if isinstance(imps, list) else []  # a file written over a done job's never crashes the check
+            if not any(_norm(m["quote"]) in _norm(i) for i in imps if isinstance(i, str)):
                 return (f"{d}/{s}: the quote is copied from one of the sample's implications "
                         f"(depth/predict/{s}.json)")
+    return ""
+
+
+def _major_scope(run, m):
+    """'' or why a MAJOR's target and stance fail (v1.3 review C1, I2). The target, stripped and lower-cased, is a live
+    card or a delta of depth/delta.json. `disputes` lists the deltas the MAJOR opposes (their claim or premise rows),
+    [] when it opposes none: only deltas of its target's card (the target card, or the target delta's card), and a
+    MAJOR on a delta lists that delta. Gate (f) blocks exactly the deltas listed."""
+    fold = lambda x: str(x).strip().lower()  # noqa: E731
+    deltas = {fold(d["id"]): fold(d.get("card")) for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []
+              if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    t = fold(m["target"])
+    if t not in deltas and t not in dio.live_cards(run):
+        return (f"major target {m['target']!r} is not a card or delta ID of this run: name a live card "
+                "(depth/cards/) or a delta of depth/delta.json")
+    disp = m.get("disputes")
+    if not (isinstance(disp, list) and all(isinstance(x, str) for x in disp)):
+        return ('each major needs "disputes": [<the delta IDs it opposes: their claim or premise rows>] ([] when it '
+                "agrees with every delta or is neutral to them)")
+    card = deltas.get(t, t)
+    scope = sorted(i for i, c in deltas.items() if c == card)
+    if bad := [x for x in disp if fold(x) not in scope]:
+        return (f"major on {t}: disputes lists only deltas of card {card} ({', '.join(scope) or 'none'}), not "
+                f"{', '.join(bad)}")
+    if t in deltas and t not in {fold(x) for x in disp}:
+        return f"a major on delta {t} disputes it: list {t} in its disputes"
     return ""
 
 
@@ -595,6 +622,8 @@ def check_referee(run, job, res):
         if not (isinstance(m, dict) and type(m.get("rank")) is int and m["rank"] == n and _id(m.get("target"))
                 and dio.filled(m.get("claim")) and _ids(m.get("rows"))):
             return "each major needs rank (1, 2, 3 in order), target (a card or delta ID), claim and rows (row IDs)"
+        if why := _major_scope(run, m):
+            return why
     if fm == "M3":
         rulings = {r["delta"]: r for r in f.get("rulings") or [] if isinstance(r, dict) and _id(r.get("delta"))}
         for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []:
@@ -602,6 +631,9 @@ def check_referee(run, job, res):
                 r = rulings.get(d.get("id")) or {}
                 if not (all(isinstance(r.get(k), bool) for k in ("absent", "material", "major")) and dio.filled(r.get("why"))):
                     return f"M3 rules every delta: {d.get('id')} needs absent, material and major (true|false) and why"
+                if r["major"] and not (_ids(r.get("major_rows")) and r["major_rows"]):
+                    return (f"M3 ruled {d.get('id')} major: give major_rows, the rows that back it (it becomes a flag "
+                            "the analysis must answer)")
     return ""
 
 
@@ -819,6 +851,9 @@ def check_depth_redteam(run, job, res):
             isinstance(m, dict) and _id(m.get("target")) and dio.filled(m.get("claim"))
             and _ids(m.get("rows")) for m in f["majors"])):
         return "majors lists each finding against a card or delta: target, claim, rows (row IDs)"
+    for m in f["majors"]:
+        if why := _major_scope(run, m):
+            return why
     inv = redteam_inventory(text)
     by = {}
     for m in f["measured"]:

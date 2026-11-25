@@ -10,9 +10,9 @@ import resolve
 from common import run_dir
 
 NOTHING = "this run found nothing beyond the expert default"
-# v1.3 (D9: the pilot was withdrawn, yet the memo opened with NOTHING): zero credits, but the recommendation moved
-CHANGED = ("the depth review (red team, referees or re-derivation) changed the expert default's recommendation, "
-           "with no credited novel departure")
+# v1.3 (D9: the pilot was withdrawn, yet the memo opened with NOTHING): zero credits, but the recommendation moved.
+# tests/tools/precheck.py ARTEFACTS holds a copy: the blind normalizer drops the sentence that carries it.
+CHANGED = "the depth stage changed the expert default's recommendation, with no credited novel departure"
 NOT_CONSUMED = "depth stage not consumed"
 UNSETTLED = ("pending", "retry-due")  # consumption states in which analyze:redteam may still change the credits
 REG_LINE = "supersession and program status not swept"
@@ -51,7 +51,7 @@ def memo_problems(run, memo):
     run = run_dir(run)
     text = Path(memo).read_text(encoding="utf-8")
     secs = _sections(text)
-    opening = secs[0][1].lower()
+    opening = secs[0][1].lower().replace("\u2019", "'")  # a typographic apostrophe reads as the line's own
     keys = dio.keyed(run)
     cons = depth_gate.consumption(run, keys)
     credited = [g for g in depth_gate.gate(run, keys=keys) if g["credited"]]
@@ -71,10 +71,13 @@ def memo_problems(run, memo):
     if need == CHANGED:  # still no credit: a correction of the expert default is not a novel departure
         out.append({"kind": "unfixable", "note": "zero credited departures: the depth check fails (the review changed "
                     "the expert default's recommendation: a correction, not a credited departure)"})
-        if CHANGED not in opening or change["from"].lower() not in opening:
-            out.append({"kind": "writing", "note": f'the memo opens with "{CHANGED}" and names the change in that '
-                        f"opening: the expert default's recommendation (card {change['from']}), what replaced it, "
-                        "and the review step that moved it"})
+        i = opening.find(CHANGED)
+        end = re.search(r"[.!?](?:\s|$)", opening[i + len(CHANGED):]) if i >= 0 else None
+        sentence = opening[i:i + len(CHANGED) + end.start()] if end else opening[i:] if i >= 0 else ""
+        if change["from"].lower() not in sentence:  # one sentence: the blind normalizer drops it whole
+            out.append({"kind": "writing", "note": f'the memo opens with "{CHANGED}" and names the change in the same '
+                        f"sentence, after a colon: the expert default's recommendation (card {change['from']}), what "
+                        "replaced it, and the step that moved it"})
     decision = [p for h, b in secs if h.startswith(DECISION_SECTIONS) for p in _paragraphs(b)]
     premises = {d.get("id"): {x.lower() for x in d.get("premise_rows") or [] if isinstance(x, str)}
                 for d in depth_gate.deltas(run, keys)}  # cited_in_text lowercases

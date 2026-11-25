@@ -45,19 +45,23 @@ class DepthStageDocsTest(unittest.TestCase):
         text = (ROOT / "references" / "depth-modes.md").read_text()
         ref = section(text, "referee")
         for must in ("M3: the consensus card `RUN/depth/cards/<consensus>.json` in place of the chain",
-                     "absent from the consensus card", "never open `RUN/depth/chain.json`",
-                     "names none of a delta's premise rows does not block", "reverses the earlier ruling"):
+                     "absent from the consensus card", "never open `RUN/depth/chain.json`", '"disputes"',
+                     "blocks the credit of exactly the deltas it disputes", "never blocks a delta",
+                     "reverses the earlier ruling", "major_rows", "read as disputing every delta of its card"):
             self.assertIn(must, ref)
+        self.assertIn("blocks the credit of exactly the deltas it disputes", section(text, "depth-redteam"))
         self.assertNotIn("developed consensus chain", ref)
         self.assertIn("absent from the consensus card", section(text, "chain"))
         pred = section(text, "predict")
-        for must in ("the owner's decision question", "the consensus card", '"implications"', "1 to 20"):
+        for must in ("the owner's decision question", "`consensus_card`", '"implications"', "1 to 20", "sent back once"):
             self.assertIn(must, pred)
         self.assertNotIn('"answer"', pred)
         self.assertIn("without seeing any delta", section(text, "predict-match"))
         self.assertIn('"expert_default": "kept|changed"', section(text, "depth-answer"))
         self.assertIn("recommendation_change", section(text, "write"))
         self.assertIn("changed-recommendation line", section(text, "grade"))
+        self.assertIn("in that same sentence, after a colon", section(text, "write"))
+        self.assertIn("compare the memo's recommendation", section(text, "grade"))
 
     def test_the_red_team_section_is_general(self):  # D9 red-team diagnosis: no fixture content, a fail-closed read
         body = section((ROOT / "references" / "depth-modes.md").read_text(), "depth-redteam")

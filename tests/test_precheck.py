@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import depth_memo
 import precheck
 
 KEY = {"items": [{"id": f"k{n}", "text": f"implication {n}"} for n in range(1, 6)],
@@ -58,6 +60,17 @@ class PrecheckTest(unittest.TestCase):
         paras = text.strip().split("\n\n")
         n = next(i for i, p in enumerate(paras, 1) if "Grow drywood" in p)
         self.assertEqual(tags, {n: ["d1"]})
+
+    def test_the_changed_opening_is_a_process_artefact(self):  # v1.3 review C2: it would unblind a depth arm
+        self.assertIn(depth_memo.CHANGED, precheck.ARTEFACTS)  # the tool is stdlib-only: its copy must match
+        bare = "# Memo\n\nEnter later.\n\n## Answer\nDo not enter now [c02-003].\n"
+        line = (f"{depth_memo.CHANGED[0].upper()}{depth_memo.CHANGED[1:]}: the expert default (card j01) recommended "
+                "a three-building pilot; the red team and referees withdrew it.")
+        for opening in (f"{line} Enter later.", f"{line.replace(chr(39), chr(8217))} Enter later.",
+                        f"Enter later. {line}", f"{line}\n\nEnter later."):
+            with self.subTest(opening=opening):
+                memo = f"# Memo\n\n{opening}\n\n## Answer\nDo not enter now [c02-003].\n"
+                self.assertEqual(precheck.normalize(memo), precheck.normalize(bare))
 
     def test_normalize_keeps_non_citation_bracket_text(self):  # harness review C1
         text, _ = precheck.normalize("Margins hold [c09-023, vendor-grade] for now.\n")
