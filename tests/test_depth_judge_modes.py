@@ -368,14 +368,15 @@ class PredictRefereeRedteamTest(unittest.TestCase):
                              "disputes": [], **m}
         for n, (m, want) in enumerate(((major(target="d 1"), "target"), (major(target="o99"), "target"),
                                        ({k: v for k, v in major().items() if k != "disputes"}, "disputes"),
-                                       (major(disputes="d1"), "disputes"), (major(disputes=["d9"]), "disputes"),
-                                       (major(target=self.cons, disputes=["d1"]), "disputes"),
-                                       (major(target="d1", disputes=[]), "disputes")), 1):
+                                       (major(disputes="d1"), "disputes"), (major(disputes=["d1", 5]), "disputes")), 1):
             with self.subTest(major=m):
                 _, ok, why = self.referee("M4", {"failure_mode": "M4", "majors": [m]}, key=f"m4-{n}")
                 self.assertFalse(ok)
                 self.assertIn(want, why)
-        for n, m in enumerate((major(), major(disputes=["d1"]), major(target="D1", disputes=["d1"])), 1):
+        # re-review I-a: the stance's scope is never refused; gate (f) ignores what falls outside it
+        for n, m in enumerate((major(), major(disputes=["d1"]), major(target="D1", disputes=["d1"]),
+                               major(disputes=["d9"]), major(target=self.cons, disputes=["d1"]),
+                               major(target="d1", disputes=[])), 1):
             _, ok, why = self.referee("M4", {"failure_mode": "M4", "majors": [m]}, key=f"m4-ok{n}")
             self.assertTrue(ok, why)
 
@@ -426,8 +427,7 @@ class PredictRefereeRedteamTest(unittest.TestCase):
             {"target": "d1", "claim": "x", "rows": ["c02-003"], "disputes": ["d1"], **m}]))
         for n, (over, want) in enumerate((({"target": "delta d1"}, "target"),
                                           ({"disputes": None}, "disputes"),
-                                          ({"disputes": []}, "disputes"),  # a MAJOR on a delta disputes it
-                                          ({"target": self.cons, "disputes": ["d1"]}, "disputes")), 1):
+                                          ({"disputes": "d1"}, "disputes")), 1):
             with self.subTest(over=over):
                 body = rt(**over)
                 if over.get("disputes", 0) is None:
@@ -440,6 +440,9 @@ class PredictRefereeRedteamTest(unittest.TestCase):
         self.assertTrue(ok, why)
         _, ok, why = self.red_team(rt(target=self.cons, disputes=[]), "rt-ok2")
         self.assertTrue(ok, why)
+        for n, over in enumerate(({"disputes": []}, {"target": self.cons, "disputes": ["d1"]}), 3):  # re-review I-a
+            _, ok, why = self.red_team(rt(**over), f"rt-ok{n}")
+            self.assertTrue(ok, why)
 
     def test_the_depth_red_team_writes_its_three_lines(self):  # R2 step-3 lines
         _, ok, why = self.red_team(self.rt_body, "redteam")

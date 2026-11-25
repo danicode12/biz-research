@@ -585,27 +585,20 @@ def check_predict_match(run, job, res):
 
 def _major_scope(run, m):
     """'' or why a MAJOR's target and stance fail (v1.3 review C1, I2). The target, stripped and lower-cased, is a live
-    card or a delta of depth/delta.json. `disputes` lists the deltas the MAJOR opposes (their claim or premise rows),
-    [] when it opposes none: only deltas of its target's card (the target card, or the target delta's card), and a
-    MAJOR on a delta lists that delta. Gate (f) blocks exactly the deltas listed."""
+    card or a delta of depth/delta.json. `disputes` is a list of delta IDs the MAJOR opposes (their claim or premise
+    rows), [] when it opposes none. Its scope is not refused (v1.3 re-review I-a): gate (f) ignores an entry outside
+    the target's card and blocks a targeted delta whatever the list says, so a refusal would only cost a sound
+    result an attempt."""
     fold = lambda x: str(x).strip().lower()  # noqa: E731
-    deltas = {fold(d["id"]): fold(d.get("card")) for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []
+    deltas = {fold(d["id"]) for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []
               if isinstance(d, dict) and isinstance(d.get("id"), str)}
-    t = fold(m["target"])
-    if t not in deltas and t not in dio.live_cards(run):
+    if fold(m["target"]) not in deltas and fold(m["target"]) not in dio.live_cards(run):
         return (f"major target {m['target']!r} is not a card or delta ID of this run: name a live card "
                 "(depth/cards/) or a delta of depth/delta.json")
     disp = m.get("disputes")
     if not (isinstance(disp, list) and all(isinstance(x, str) for x in disp)):
         return ('each major needs "disputes": [<the delta IDs it opposes: their claim or premise rows>] ([] when it '
                 "agrees with every delta or is neutral to them)")
-    card = deltas.get(t, t)
-    scope = sorted(i for i, c in deltas.items() if c == card)
-    if bad := [x for x in disp if fold(x) not in scope]:
-        return (f"major on {t}: disputes lists only deltas of card {card} ({', '.join(scope) or 'none'}), not "
-                f"{', '.join(bad)}")
-    if t in deltas and t not in {fold(x) for x in disp}:
-        return f"a major on delta {t} disputes it: list {t} in its disputes"
     return ""
 
 
