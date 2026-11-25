@@ -84,7 +84,7 @@ def evaluate(run):
                                           "scores": {c["item"]: score(c) for c in cov}})
     last = {r["wave"]: r for r in read_jsonl(run / "stoprule.jsonl")}  # the latest evaluation after each wave
     specs = live_specs(run)
-    waiting = [j for j in jobs.pending(run) if specs[j]["type"] in jobs.ADMIT_TYPES]
+    waiting = [j for j in jobs.pending(run) if j in specs and specs[j]["type"] in jobs.ADMIT_TYPES]  # never a prior job
     admitted = {m.group(1) for e in read_jsonl(run / "log.jsonl") if e.get("event") == "admit"
                 for m in [re.match(r"(f\d+): created ", str(e.get("detail") or ""))] if m}  # jobs.py admit's own line
     finders = [j for j, s in specs.items() if s["type"] == "gapfind"]

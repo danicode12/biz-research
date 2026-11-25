@@ -91,9 +91,12 @@ def set_template(run, name, body):
 
 
 def refresh(run):
-    """Move jobs made from an edited template to its current version: their spec hash changes, so they run again."""
-    out = []
+    """Move jobs made from an edited template to its current version: their spec hash changes, so they run again.
+    A deep carry's prior jobs keep their specs (and so their done or failed markers): they belong to the source run."""
+    out, skip = [], prior_jobs(run)
     for j in all_ids(run):
+        if j in skip:
+            continue
         p = _dir(run) / f"{j}.json"
         try:
             s = json.loads(p.read_text(encoding="utf-8"))
@@ -413,10 +416,12 @@ def has_result(run, jid):
 
 def launchable(run, now=None):
     """What the next wave may run: pending jobs an agent runs (not datapull), with no result waiting for
-    validation, past their not_before time, and not held back by an unfinished template pilot."""
+    validation, past their not_before time, and not held back by an unfinished template pilot. A deep carry's prior
+    jobs are never launched (nor hold anything back): they ran in the source run."""
     run = run_dir(run)
     now = now or datetime.now(timezone.utc)
-    pend = pending(run)
+    skip = prior_jobs(run)
+    pend = [j for j in pending(run) if j not in skip]
     specs = {j: _spec(run, j) for j in all_ids(run)}
     ready = []
     for j in pend:

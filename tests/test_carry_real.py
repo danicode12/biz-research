@@ -169,6 +169,32 @@ class CarryDeepM1UseTest(unittest.TestCase):  # T1 "Use": each test gets its own
 
 
 @unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
+class CarryDeepM2TemplateEditTest(unittest.TestCase):  # review: a template edit never revives the prior jobs
+    def setUp(self):
+        carried(self, M2)
+        (self.crun / "PLAN.md").write_text(PLAN)
+        run_init.write_checklist(self.crun)
+        merge.merge(self.crun)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_editing_a_carried_template_leaves_its_prior_jobs_alone(self):
+        pj = prior_ids(self.crun)["jobs"]
+        on_tpl = [j for j in pj if json.loads((self.crun / "jobs" / f"{j}.json").read_text()).get("template") == "competitor"]
+        self.assertEqual(on_tpl, ["c01", "c02", "c03", "c04", "c05"])
+        before = {j: (self.crun / "jobs" / f"{j}.json").read_bytes() for j in pj}
+        body = dict(jobs.template(self.crun, "competitor"))
+        body["items"] = ["K03"]
+        self.assertIn("items", jobs.set_template(self.crun, "competitor", body)["changed"])
+        self.assertFalse(set(jobs.pending(self.crun)) & set(pj))
+        self.assertIsNone(stoprule.evaluate(self.crun)["fired"])  # no KeyError on a prior job
+        self.assertFalse(set(jobs.launchable(self.crun)["launch"]) & set(pj))
+        self.assertEqual({j: (self.crun / "jobs" / f"{j}.json").read_bytes() for j in pj}, before)
+        self.assertTrue(all(jobs.is_done(self.crun, j) or jobs.is_failed(self.crun, j) for j in pj))
+
+
+@unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
 class CarryFrozenM2Test(unittest.TestCase):  # T2
     @classmethod
     def setUpClass(cls):

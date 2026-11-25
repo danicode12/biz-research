@@ -126,14 +126,17 @@ def add_manifest_item(new, old):
 
 def deepen(new, old, frozen=False):
     """The `--deep` steps on a fresh clone NEW of OLD (run_init.carry made it): old engine state to prior/, items
-    prefixed, local/prior-ids.json, the manifest's class P item, the _kb copy, and with `frozen` a stop.json, so the
-    run analyzes the carried ledger and never collects."""
+    prefixed, any source job neither done nor failed marked failed, local/prior-ids.json, the manifest's class P item,
+    the _kb copy, and with `frozen` a stop.json, so the run analyzes the carried ledger and never collects."""
     import jobs  # here: jobs imports merge, and run_init imports this module
     import merge
     moved = move_engine_state(new)
     prefix_items(new)
     rows = [r["id"] for r in merge.load_rows(new)]
     job_ids = jobs.all_ids(new)
+    for j in job_ids:  # a source job never finished is a gap of the old run: failed here, so nothing relaunches it
+        if not (jobs.is_done(new, j) or jobs.is_failed(new, j)):
+            jobs.fail(new, j, f"not carried: pending in {old.name}")
     (new / "local").mkdir(exist_ok=True)
     write_atomic(new / PRIOR_IDS, json.dumps({"source": old.name, "carried": now_iso(), "rows": rows, "jobs": job_ids},
                                              indent=2))

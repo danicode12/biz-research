@@ -77,6 +77,30 @@ class CarryDeepTest(unittest.TestCase):
         self.assertEqual(read_jsonl(self.new / "log.jsonl")[-1]["next"], "analysis-campaign 0.2: brief and plan")
 
 
+class CarryDeepPendingSourceTest(unittest.TestCase):  # review: a source job left pending is failed, never relaunched
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = finished_run(self.tmp.name)
+        (self.old / "jobs" / "c02.json").write_text(json.dumps({"id": "c02", "type": "collect", "items": ["K03"]}))
+        self.new = Path(self.tmp.name) / "dst" / "research" / "2026-11-24-new"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_pending_source_job_is_carried_as_failed(self):
+        spec = (self.old / "jobs" / "c02.json").read_bytes()
+        run_init.carry(self.new, self.old, deep=True)
+        self.assertEqual(prior_ids(self.new)["jobs"], ["a01", "c01", "c02"])
+        self.assertTrue(jobs.is_failed(self.new, "c02"))
+        self.assertEqual((self.new / "jobs" / "c02.failed").read_text().split("\n", 1)[1],
+                         "not carried: pending in 2026-11-10-old")
+        self.assertTrue(jobs.is_done(self.new, "c01") and jobs.is_done(self.new, "a01"))
+        self.assertEqual((self.new / "jobs" / "c02.json").read_bytes(), spec)  # the spec itself is not edited
+        self.assertEqual(jobs.pending(self.new), [])
+        self.assertEqual(jobs.launchable(self.new)["launch"], [])
+        self.assertFalse((self.old / "jobs" / "c02.failed").exists())  # the source run is untouched
+
+
 class PriorReadersTest(unittest.TestCase):  # the T1 "Use" checks on the synthetic run (they always run)
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -95,6 +119,12 @@ class PriorReadersTest(unittest.TestCase):  # the T1 "Use" checks on the synthet
         self.assertEqual(prior.reconcile_rows(self.new), ["c01-001", "c01-002"])
         self.assertEqual(prior.cited(self.new, ["see [c01-001] and [c09-001]"]), ["c01-001"])
         self.assertEqual(set(stoprule.live_specs(self.new)), set())
+
+    def test_launchable_never_launches_a_prior_job(self):
+        (self.new / "jobs" / "c01.done").unlink()  # a prior job that reads as pending (a hand edit, an old bug)
+        self.assertIn("c01", jobs.pending(self.new))
+        c = jobs.new_job(self.new, "collect", {"question": "q", "items": ["K03"]})
+        self.assertEqual(jobs.launchable(self.new)["launch"], [c])
 
     def test_prior_rows_are_not_load_bearing_until_cited(self):
         self.assertEqual(jobs.verify_batches(self.new), [])

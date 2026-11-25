@@ -269,8 +269,9 @@ def prior_rows(run):
 
 
 def prior_jobs(run):
-    """The job IDs a deep carry brought in (set; empty for any other run). Their specs are never edited; readers that
-    look jobs up by item or key skip them."""
+    """The job IDs a deep carry brought in (set; empty for any other run). Their specs are never edited (jobs.refresh
+    skips them), they are never launched or failed in the new run, and readers that look jobs up by item or key skip
+    them. prior.deepen fails a source job that was still pending, so every prior job is done or failed."""
     return {j for j in prior_ids(run).get("jobs") or [] if isinstance(j, str)}
 
 
