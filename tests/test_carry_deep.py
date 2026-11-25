@@ -208,5 +208,42 @@ class PriorReadersTest(unittest.TestCase):  # the T1 "Use" checks on the synthet
         self.assertEqual(json.loads((self.new / "jobs" / f"{made[0]}.json").read_text())["claims"], ["c01-001"])
 
 
+class ResumeAfterCarryTest(unittest.TestCase):  # T13: resume after carry ignores the source run's log lines
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = finished_run(self.tmp.name)
+        self.new = Path(self.tmp.name) / "dst" / "research" / "2026-11-24-new"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_source_approval_and_stage_lines_never_count(self):
+        import status
+        run_init.carry(self.new, self.old, deep=True)
+        self.assertEqual(status.resume_point(self.new)["step"], "plan")  # the source's approval and "done" are ignored
+        status.log(self.new, "approval", "plan approved")  # an approval logged without a Next
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 2: wave loop")  # not the source's "analyzed"
+        status.log(self.new, "stage", "verified")
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze")
+        status.log(self.new, "wave", "wave 3 done", "engine 4.1: verify the analysis inputs")
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: verify the analysis inputs")
+
+    def test_a_frozen_run_never_resumes_into_collection_or_verification(self):
+        import status
+        run_init.carry(self.new, self.old, deep=True, frozen=True)
+        status.log(self.new, "approval", "plan approved", "engine 1: before the first wave")
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 1: before the first wave")
+        for nxt in ("engine 2: wave loop", "engine 3.5: verification waves",
+                    "engine: verification (references/engine.md, Verification)"):
+            status.log(self.new, "stage", "engine ready", nxt)
+            self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze", nxt)
+        status.log(self.new, "stage", "analyzed", "engine 4.2: red team")
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.2: red team")
+
+    def test_a_run_without_carry_reads_its_whole_log(self):
+        import status
+        self.assertEqual(status.resume_point(self.old)["step"], "done")
+
+
 if __name__ == "__main__":
     unittest.main()

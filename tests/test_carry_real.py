@@ -223,6 +223,22 @@ class CarryFrozenM2Test(unittest.TestCase):  # T2
             self.assertTrue((self.crun / "prior" / f).is_file(), f)
         self.assertFalse((self.crun / "waves.jsonl").exists())
 
+    def test_the_dry_run_goes_from_approval_to_4_1_not_3(self):  # T2 and T13 on the real folder
+        import preflight
+        (self.crun / "PLAN.md").write_text(PLAN)
+        run_init.write_checklist(self.crun)
+        self.assertEqual(status.resume_point(self.crun)["step"], "plan")  # M2's own approval and "done" do not count
+        status.log(self.crun, "approval", "plan approved", "engine 1: before the first wave")
+        self.assertEqual(status.approved_flags(self.crun)["depth"], "v1")
+        self.assertTrue(preflight.check(self.crun, "claude-opus-5-5")["ok"])
+        status.log(self.crun, "stage", "engine ready", "engine 2: wave loop")  # engine.md §1 step 8
+        self.assertEqual(status.resume_point(self.crun)["step"], "engine 4.1: analyze")
+        self.assertEqual(stoprule.evaluate(self.crun)["fired"], "frozen")
+        self.assertEqual(jobs.pending(self.crun), [])  # nothing waits to collect or verify
+        a = jobs.new_job(self.crun, "analyze", {"xlsx": True, "key": "analyze"})  # M2's a01 has this key too
+        self.assertNotIn(a, prior_ids(self.crun)["jobs"])
+        self.assertEqual(json.loads((self.crun / "jobs" / f"{a}.json").read_text())["model"], "claude-opus-5-5")
+
     def test_stop_json_has_fired_gaps_and_skipped(self):
         stop = json.loads((self.crun / "stop.json").read_text())
         self.assertEqual((stop["fired"], stop["gaps"], stop["skipped"]), ("frozen", [], []))

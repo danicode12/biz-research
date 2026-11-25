@@ -30,6 +30,40 @@ def log(run, event, detail, next_step=None):
     log_event(run, event, detail, next_step, **({"plan_flags": pf} if pf else {}))
 
 
+# engine.md §5 step 4's fallback: the step after the latest stage line (after the latest carry line)
+STAGE_STEPS = [("collection stopped", "engine 3.2: verification"), ("verified", "engine 4.1: analyze"),
+               ("analyzed", "engine 4.2: red team"), ("red-teamed", "engine 4.3: write"), ("graded", "4 deliver"),
+               ("shipped with residue", "4 deliver"), ("delivered", "5 lessons"), ("lessons saved", "done")]
+FROZEN_SKIP = re.compile(r"^engine (?:2|3)\b|^engine: verification")  # collection and verification steps
+
+
+def resume_point(run):
+    """Where a resumed conductor continues, read only from the log after the latest carry line (a carried log holds
+    the source run's approval and stage lines): {"step", "why"}. No approval there: the plan step. Else the latest
+    Next from that approval on, except that a `carry --frozen` run (stop.json rule frozen) never enters collection or
+    verification: such a Next becomes engine 4.1. With no Next: the step after the latest stage line, else engine 2
+    (before stop.json) or engine 3.1 (after it)."""
+    run = run_dir(run)
+    entries = log_since_carry(run)
+    approvals = [n for n, e in enumerate(entries) if e.get("event") == "approval"]
+    if not approvals:
+        return {"step": "plan", "why": "no approval after the latest carry line: SKILL.md §2 (show PLAN.md, ask once)"}
+    stop = _json(run / "stop.json")
+    frozen = bool(stop) and stop.get("rule") == "frozen"
+    nxt = next((e["next"] for e in reversed(entries[approvals[-1]:]) if isinstance(e.get("next"), str) and e["next"]), None)
+    if nxt and not (frozen and FROZEN_SKIP.match(nxt)):
+        return {"step": nxt, "why": "the latest Next after the latest approval"}
+    if frozen:
+        return {"step": "engine 4.1: analyze", "why": "carried with --frozen: no collection or verification stage"}
+    stages = [str(e.get("detail") or "") for e in entries if e.get("event") == "stage"]
+    for detail in reversed(stages):
+        step = next((s for k, s in STAGE_STEPS if detail.startswith(k)), None)
+        if step:
+            return {"step": step, "why": f"the step after the stage line {detail!r}"}
+    return ({"step": "engine 3.1: verification", "why": "stop.json exists and no stage line follows it"} if stop
+            else {"step": "engine 2: wave loop", "why": "approved, nothing logged since"})
+
+
 def approved_flags(run):
     """The plan flags logged by the latest approval after the latest carry line, else {} (never approved, or the
     approval is the source run's)."""
@@ -392,6 +426,7 @@ def main(argv=None):
     md.add_argument("--cut", action="store_true",
                     help="this session stopped at a usage limit while the wave ran: the wave costs its jobs nothing")
     sub.add_parser("lessons").add_argument("run")
+    sub.add_parser("resume-point").add_argument("run")
     a = ap.parse_args(argv)
     if a.cmd == "render":
         print(render(a.run))
@@ -403,6 +438,8 @@ def main(argv=None):
         print(json.dumps(mark_done(a.run, a.next, cut_reported=a.cut), indent=2))
     elif a.cmd == "lessons":
         print(json.dumps(lessons(a.run), indent=2, ensure_ascii=False))
+    elif a.cmd == "resume-point":
+        print(json.dumps(resume_point(a.run), indent=2))
 
 
 if __name__ == "__main__":
