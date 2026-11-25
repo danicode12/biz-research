@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -43,6 +44,45 @@ class CarryDeepTest(unittest.TestCase):
         self.assertFalse((self.new / "stop.json").exists())
         self.assertEqual(jobs.new_job(self.new, "collect", {"question": "q"}), "c02")
         self.assertEqual((self.old / "evidence" / "c01.jsonl").read_text().count('"item": "K03"'), 1)  # source untouched
+
+    def test_an_unreadable_source_manifest_stops_carry_deep_and_is_never_replaced(self):  # T8 fix round 1
+        man = self.old / "local" / "manifest.json"
+        man.parent.mkdir()
+        for text in ('{"items": [{"id": "notes", "class": "N", "path": "local/notes.md",}]}',
+                     '{"items": [{"id": "notes", "class": "N", "path": "local/notes.md"}, 3]}', '[]', ''):
+            with self.subTest(text=text):
+                man.write_text(text)
+                with self.assertRaisesRegex(ValueError, "local/manifest.json is unreadable"):
+                    run_init.carry(self.new, self.old, deep=True)
+                self.assertEqual(man.read_text(), text)
+                self.assertFalse(self.new.exists())
+                with self.assertRaises(SystemExit) as e, unittest.mock.patch("sys.stdout"):
+                    run_init.main(["carry", str(self.new), "--from", str(self.old), "--deep"])
+                self.assertIn("local/manifest.json is unreadable", str(e.exception.code))
+                self.assertTrue(str(e.exception.code).startswith("error: "))
+                self.assertEqual(man.read_text(), text)
+
+    def test_add_manifest_item_never_replaces_an_unreadable_manifest(self):
+        man = self.new / "local" / "manifest.json"
+        man.parent.mkdir(parents=True)
+        for text in ('{"items": [}', '{"items": [{"id": "pnl", "class": "C", "path": "x"}, "y"]}'):
+            with self.subTest(text=text):
+                man.write_text(text)
+                with self.assertRaisesRegex(ValueError, "local/manifest.json is unreadable"):
+                    prior.add_manifest_item(self.new, self.old)
+                self.assertEqual(man.read_text(), text)
+
+    def test_carry_deep_keeps_the_source_manifest_items(self):
+        man = self.old / "local" / "manifest.json"
+        man.parent.mkdir()
+        items = [{"id": "notes", "class": "N", "path": "local/notes.md"},
+                 {"id": "pnl", "class": "C", "path": "local/pnl.xlsx", "confidential": True},
+                 {"id": "prior", "class": "P", "source": "older", "path": "prior/"}]
+        man.write_text(json.dumps({"items": items}))
+        run_init.carry(self.new, self.old, deep=True)
+        got = json.loads((self.new / "local" / "manifest.json").read_text())["items"]
+        self.assertEqual(got, items[:2] + [{"id": "prior", "class": "P", "source": "2026-11-10-old", "path": "prior/"}])
+        self.assertEqual(json.loads(man.read_text())["items"], items)  # the source is untouched
 
     def test_a_second_merge_keeps_the_prefixed_items(self):
         run_init.carry(self.new, self.old, deep=True)

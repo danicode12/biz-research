@@ -73,6 +73,11 @@ def carry(new, old, deep=False, frozen=False):
         raise ValueError(f"{new} already exists: carry makes a new run folder")
     if not (old / "ledger.csv").is_file():
         raise ValueError(f"{old} has no ledger.csv: carry needs a finished run")
+    if deep:  # before the clone: an unreadable manifest is never replaced, and no half-made run is left behind
+        try:
+            prior.manifest_items(old)
+        except ValueError as e:
+            raise ValueError(f"{old.name}: {e}. Fix it, then carry again: carry --deep never replaces a manifest") from e
     new.parent.mkdir(parents=True, exist_ok=True)
     if subprocess.run(["cp", "-c", "-pR", str(old), str(new)], capture_output=True).returncode != 0:
         if new.exists():
@@ -218,7 +223,10 @@ def main(argv=None):
     if a.cmd == "new":
         print(new_run(a.slug, a.root, a.date))
     elif a.cmd == "carry":
-        print(json.dumps(carry(a.new, a.old, a.deep, a.frozen), indent=2))
+        try:
+            print(json.dumps(carry(a.new, a.old, a.deep, a.frozen), indent=2))
+        except ValueError as e:
+            sys.exit(f"error: {e}")
     else:
         print(json.dumps(write_checklist(a.run), indent=2, ensure_ascii=False))
 

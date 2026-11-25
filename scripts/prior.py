@@ -111,14 +111,18 @@ def copy_kb(new, old):
     return {"index": len(add), "lessons": len(blocks)}
 
 
+def manifest_items(run):
+    """The run's manifest items ([] with no manifest); ValueError when local/manifest.json exists but is unreadable
+    (manifest.load), so a carry never replaces it or drops an item the owner listed."""
+    import manifest  # here: only carry --deep needs it, and no job path may import it
+    return manifest.load(run)
+
+
 def add_manifest_item(new, old):
-    """The carried run as manifest item `prior` (class P, no confidential flag: manifest.py decides from its URLs)."""
+    """The carried run as manifest item `prior` (class P, no confidential flag: manifest.py decides from its URLs).
+    Every other item is kept; an unreadable manifest raises ValueError and is left as it is."""
     p = new / MANIFEST
-    try:
-        items = json.loads(p.read_text(encoding="utf-8")).get("items") or []
-    except (OSError, ValueError, AttributeError):
-        items = []
-    items = [i for i in items if isinstance(i, dict) and i.get("id") != "prior"]
+    items = [i for i in manifest_items(new) if i.get("id") != "prior"]
     items.append({"id": "prior", "class": "P", "source": old.name, "path": "prior/"})
     p.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(p, json.dumps({"items": items}, indent=2, ensure_ascii=False))
