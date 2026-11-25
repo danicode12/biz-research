@@ -126,5 +126,33 @@ class WaveRunTest(unittest.TestCase):
         self.assertEqual([c["prompt"] for c in on["calls"]], [base.format(j) for j in ("c01", "c02", "c03")])
         self.assertEqual(off["calls"][0]["opts"], on["calls"][0]["opts"])
 
+    DEEP_CARRY = ("**Deep carry.** This run carries a source run's jobs and evidence. The jobs "
+                  "`RUN/local/prior-ids.json` lists under `jobs` are the source run's: whenever you find jobs by their "
+                  "spec (a grep of `RUN/jobs/*.json` for a `key`, an item or a template, such as the red-team check jobs "
+                  "or the jobs that serve a checklist item), skip those, whose keys and items are the source run's. "
+                  "Their rows stay in `RUN/ledger.csv` as prior evidence, with items prefixed `prior:`.")
+
+    def test_the_deep_carry_paragraph_is_appended_only_in_a_deep_carry(self):
+        base = "Read /s/agents/writer.md and follow it exactly. Run: /p/research/r. Job: w01. Skill folder: /s."
+        out = run_wave({**self.ARGS, "jobs": [{"id": "w01", "carry": "deep"}, {"id": "w02", "role": "writer",
+                                                                                "carry": "deep", "firecrawl": "off"}]})
+        self.assertEqual(out["calls"][0]["prompt"], base + "\n\n" + self.DEEP_CARRY)
+        self.assertEqual(out["calls"][1]["prompt"], base.replace("w01", "w02") + "\n\n" + self.FIRECRAWL_OFF + "\n\n"
+                         + self.DEEP_CARRY)
+        on = run_wave({**self.ARGS, "jobs": [{"id": "w01"}, {"id": "w02", "role": "writer", "carry": "plain"}]})
+        self.assertEqual([c["prompt"] for c in on["calls"]], [base, base.replace("w01", "w02")])
+
+    def test_exact_model_ids_reach_agent_as_aliases(self):  # final review I7: agent() takes sonnet|opus|haiku|fable
+        ids = {"c01": "claude-opus-5-5", "c02": "claude-sonnet-5-5", "c03": "claude-haiku-5-5",
+               "c04": "claude-fable-5-2", "c05": "opus", "c06": "sonnet", "c07": "some-other-model"}
+        out = run_wave({**self.ARGS, "jobs": [{"id": j, "model": m} for j, m in ids.items()] + [{"id": "c08"}]})
+        models = {c["opts"]["label"].split()[0]: c["opts"].get("model") for c in out["calls"]}
+        self.assertEqual(models, {"c01": "opus", "c02": "sonnet", "c03": "haiku", "c04": "fable", "c05": "opus",
+                                  "c06": "sonnet", "c07": "some-other-model", "c08": None})
+        from common import MODEL_IDS  # wave.js maps exactly the IDs common.py stamps
+        pairs = dict(re.findall(r"\['(claude-[a-z0-9-]+)', '([a-z]+)'\]", WAVE.read_text()))
+        self.assertEqual(pairs, {v: k for k, v in MODEL_IDS.items()})
+
+
 if __name__ == "__main__":
     unittest.main()

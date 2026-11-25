@@ -144,6 +144,19 @@ class CarryDeepTest(unittest.TestCase):
         self.assertIn("prior jobs carried from 2026-11-10-old: 2 (not counted above)", text)
         self.assertNotIn("prior", json.dumps(jobs.summary(self.old)))  # a run without a deep carry: the baseline shape
 
+    def test_mark_launch_marks_every_job_of_a_deep_carry(self):  # final review: the cards stay baseline bytes
+        import status
+        run_init.carry(self.new, self.old, deep=True)
+        c = jobs.new_job(self.new, "collect", {"question": "q"})
+        w = jobs.new_job(self.new, "write", {})
+        (self.new / "fit.json").write_text(json.dumps({"action": "launch", "jobs": [c, w], "trimmed": 0, "held": []}))
+        self.assertEqual(status.mark_launch(self.new)["jobs"], [{"id": c, "carry": "deep"}, {"id": w, "carry": "deep"}])
+        plain = self.new.parent / "2026-11-24-plain"
+        run_init.carry(plain, self.old)
+        c = jobs.new_job(plain, "collect", {"question": "q"})
+        (plain / "fit.json").write_text(json.dumps({"action": "launch", "jobs": [c], "trimmed": 0, "held": []}))
+        self.assertEqual(status.mark_launch(plain)["jobs"], [{"id": c}])  # a plain carry: the baseline args
+
     def test_a_second_merge_keeps_the_prefixed_items(self):
         run_init.carry(self.new, self.old, deep=True)
         merge.merge(self.new)

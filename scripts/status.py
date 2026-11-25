@@ -242,6 +242,8 @@ def mark_launch(run, typed=()):
         fl = flags(run)
         if fl["firecrawl"] == "off":  # P3: engine/wave.js adds the Firecrawl-off paragraph to these jobs' prompts
             args = [{**a, "firecrawl": "off"} for a in args]
+        if prior_jobs(run):  # a deep carry: engine/wave.js adds the paragraph on the source run's jobs (cards unchanged)
+            args = [{**a, "carry": "deep"} for a in args]
         extra, missing = {}, []
         if model_map(fl) is not None:  # P2: never refuse a job without a model; resolve it from the map, never edit the spec
             for a in args:

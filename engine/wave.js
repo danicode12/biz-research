@@ -16,6 +16,10 @@ const ROLES = { c: 'researcher', v: 'verifier', w: 'writer', g: 'grader', f: 'ga
 const KNOWN = new Set([...Object.values(ROLES), 'smoke'])
 // An untyped agent has web tools, so a campaign role (it reads the owner's internal figures) only runs typed.
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']) // agent() effort levels (P7)
+// agent() takes a model alias (sonnet, opus, haiku, fable): a spec's exact ID (P2) goes to it as its alias; waves.jsonl
+// keeps the exact ID. Any other name, an alias included, passes unchanged.
+const ALIAS = new Map([['claude-opus-5-5', 'opus'], ['claude-sonnet-5-5', 'sonnet'], ['claude-haiku-5-5', 'haiku'],
+  ['claude-fable-5-2', 'fable']])
 const CAMPAIGN = new Set(['tagger', 'leaf-analyst', 'card-checker', 'reducer', 'synthesizer', 'integrator', 'strategist',
   'judge', 'reader'])
 // A run whose plan says **Firecrawl:** off: status.py mark-launch sets firecrawl "off" on every job of the wave, so every
@@ -25,6 +29,13 @@ const FIRECRAWL_OFF = '**Firecrawl off.** Firecrawl is off in this run: never ca
   '`firecrawl_scrape`, whatever your spec, its template or your card say, and skip the firecrawl rungs of the access ' +
   'ladder (WebSearch, WebFetch and fetch.py only): a row whose `route` is firecrawl is dropped when your result is ' +
   'validated.'
+// A deep carry (status.py mark-launch sets carry "deep" on every job of the wave): the source run's jobs sit in RUN/jobs
+// beside this run's, and the role cards stay as they are.
+const DEEP_CARRY = "**Deep carry.** This run carries a source run's jobs and evidence. The jobs " +
+  "`RUN/local/prior-ids.json` lists under `jobs` are the source run's: whenever you find jobs by their spec (a grep " +
+  'of `RUN/jobs/*.json` for a `key`, an item or a template, such as the red-team check jobs or the jobs that serve a ' +
+  "checklist item), skip those, whose keys and items are the source run's. Their rows stay in `RUN/ledger.csv` as " +
+  'prior evidence, with items prefixed `prior:`.'
 
 phase('Wave')
 const A = typeof args === 'string' ? JSON.parse(args) : (args || {})
@@ -47,10 +58,11 @@ const out = await parallel(work.map(job => () => {
   const card = job.role === 'smoke' ? `${A.skill}/engine/smoke.md` : `${A.skill}/agents/${job.role}.md`
   const opts = { label: `${job.id} ${job.role}`, phase: 'Wave' }
   if (TYPED.has(job.role) && job.role !== 'smoke') opts.agentType = `biz-research:${job.role}`
-  if (typeof job.model === 'string' && job.model) opts.model = job.model
+  if (typeof job.model === 'string' && job.model) opts.model = ALIAS.get(job.model) || job.model
   if (EFFORTS.has(job.effort)) opts.effort = job.effort
   const prompt = `Read ${card} and follow it exactly. Run: ${A.run}. Job: ${job.id}. Skill folder: ${A.skill}.`
-  return agent(job.firecrawl === 'off' ? `${prompt}\n\n${FIRECRAWL_OFF}` : prompt, opts)
+  const parts = [prompt, ...(job.firecrawl === 'off' ? [FIRECRAWL_OFF] : []), ...(job.carry === 'deep' ? [DEEP_CARRY] : [])]
+  return agent(parts.join('\n\n'), opts)
 }))
 
 const ok = []
