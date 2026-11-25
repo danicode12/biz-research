@@ -43,6 +43,9 @@ FIRECRAWL_TYPES = ("collect", "estimate", "redteam", "verify")  # the web-tool r
 FIRECRAWL_OFF_HINT = ("Firecrawl is off for this run: never call firecrawl_search or firecrawl_scrape and skip the "
                       "firecrawl rungs (WebSearch, WebFetch and fetch.py only). A row whose route is firecrawl is dropped.")
 SEVERITIES = ("critical", "minor")
+# depth stage job modes (references/engine.md §4.1b): depth_cards.py checks their results
+DEPTH_MODES = ("consensus", "depth-rank", "predict-match", "thesis", "inherited", "reconcile", "extract", "calc",
+               "deepen-rows", "chain", "rederive", "depth-answer", "referee", "predict", "depth-redteam")
 
 
 def _dir(run):
@@ -357,10 +360,13 @@ def check_result(run, jid):
                 if gaps:
                     return (f"no verdict line for {', '.join(gaps[:10])}{' and more' if len(gaps) > 10 else ''}: write "
                             "one line per claim and lens (verdict unverified, with the reason, for a lens you could not apply)")
-            if job["type"] in ANALYSIS_TYPES:
+            if job["type"] in ANALYSIS_TYPES and job.get("mode") not in DEPTH_MODES:
                 import analysis_jobs  # here, not at the top: analysis_jobs imports model, which imports merge
                 if why := analysis_jobs.problem(run, job, res):
                     return why
+        import depth_cards  # here, not at the top: it imports cards, merge and packs
+        if why := depth_cards.problem(run, job, res):
+            return why
     return ""
 
 
