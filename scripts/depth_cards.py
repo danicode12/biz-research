@@ -702,3 +702,14 @@ def check_answer(run, job, res):
 
 
 CHECKS.update({("analyze", "depth-answer"): check_answer})
+
+
+def grade_hook(run, job, res):
+    """Under depth v1, a grade of a memo that depth.py memo flags must fail it (depth_memo.grade_problem)."""
+    if not (job["type"] == "grade" and dio.depth_on(run)):
+        return ""
+    import depth_memo
+    return depth_memo.grade_problem(run, job["id"])
+
+
+HOOKS.append(grade_hook)
