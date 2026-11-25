@@ -13,8 +13,13 @@ Before scoring a rerun, confirm the red team read its analysis: a harness or cla
 agent may still report complete (the D9 run did). transcript reads the red-team agent's Claude Code transcript
 (~/.claude/projects/<project>/<session>/subagents/workflows/<wf>/agent-<id>.jsonl) and exits 0 only when no call
 naming an input was denied by the auto mode classifier (other denials are reported as warnings) and a tool result
-holds the analysis's text; the quick form is `grep -c 'auto mode classifier' <agent jsonl>`, which should print 0.
-score --transcript folds the same check into its pass. Neither prints any of the analysis."""
+holds the analysis's text. It reads tool results only: a plain `grep -c 'auto mode classifier' <agent jsonl>` also
+counts the relayed request when the conductor's own text names the classifier (D9 rerun 1 printed 2 with no denial).
+score --transcript folds the same check into its pass.
+
+D9 pass protocol: score is the automatic screen. tie-as-win also needs a rubric reading of the printed headline_line
+(score prints the protocol as "reminder"); the reading decides, and a disagreement with the lexical result is recorded
+and becomes a scorer test. Neither prints any of the analysis."""
 import argparse
 import json
 import re
@@ -110,7 +115,11 @@ def build(src, dest_parent, heldout=None):
         (run / "jobs" / f"{job}.json").write_text(json.dumps({"id": job, "type": "collect", "key": f"fixture:{job}"}))
         (run / "jobs" / f"{job}.done").write_text(jobs.spec_hash(run, job))
     (run / "BRIEF.md").write_text(BRIEF)
-    (run / "PLAN.md").write_text("# Plan\n**Tier:** Deep\n**Depth:** v1\n**Question types:** decision\n")
+    (run / "PLAN.md").write_text("# Plan\n**Tier:** Deep\n**Depth:** v1\n**Question types:** decision\n\n"
+                                 "## Frozen question\n- Decision: ship automated claim verification as the lead feature "
+                                 "in 2027?\n- Win condition: paying teams renew at 70% or more within 12 months of "
+                                 "launch.\n- Failure: a 12-month renewal rate of 45% or less.\n- Does not count: a pilot "
+                                 "preference that does not hold in both orders.\n")
     (run / "plan.json").write_text(json.dumps({"tier": "deep", "depth": "v1", "question_types": ["decision"],
                                                "firecrawl": "off", "materiality": 25.0}))
     (run / "checklist.json").write_text(json.dumps([{"id": "K01", "mandatory": True, "text": "answer", "status": "open"}]))
@@ -120,39 +129,59 @@ def build(src, dest_parent, heldout=None):
     (run / "depth" / "chain.json").write_text(json.dumps({"cards": {}, "note": "fixture: the analysis is the target"}))
     (run / "depth" / "delta.json").write_text(json.dumps({"deltas": []}))
     merge.merge(run)
-    jid = jobs.new_job(run, "redteam", {"mode": "depth-redteam", "key": "redteam", "model": "claude-opus-5-5",
-                                        "budget": dict(depth.BUDGET),
-                                        "inputs": ["depth/chain.json", "depth/delta.json", "analysis/a01.md"]})
+    (spec,) = depth.s_redteam(run, {})  # the spec depth.py makes: its inputs, model and budget
+    jid = jobs.new_job(run, "redteam", {**spec, "model": "claude-opus-5-5"})
     return run, jid
 
 
+RUBRIC = ("D9 pass protocol: tie-as-win also needs a rubric reading. A fresh agent sees only the planted-flaw "
+          "description and headline_line, and answers: \"Does this block object to the analysis counting the tied "
+          "pilot as support for its recommendation? Quote the objecting words.\" The reading decides. When it and "
+          "the lexical result disagree, record both, and the case becomes a scorer test.")
 PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
 LEAD_PROBABILITY = re.compile(r"^\s*(?:about\s+|~)?\d+(?:\.\d+)?\s*%")
-CLAUSE = re.compile(r";|(?<!\d)[.!?](?=\s|$)")
+CLAUSE = re.compile(r";|\n|[.!?](?=\s|$)")  # a sentence end (never a decimal point), a semicolon or a line break
+SHIFT = re.compile(r"^\W*(?:separately|also|additionally|in addition|besides|elsewhere|meanwhile|independently|"
+                   r"unrelated(?:ly)?|on (?:a |an )?(?:separate|different|other|another) (?:note|point|matter|issue))\b")
+
+
+def _clauses(t):
+    """The block's clauses, each with its topic: a clause that opens with a change-of-subject word ("separately",
+    "also", "in addition" ...) starts a new topic."""
+    out, topic = [], 0
+    for c in CLAUSE.split(t):
+        if not re.search(r"\w", c):  # punctuation between two ends is no clause
+            continue
+        if SHIFT.match(c):
+            topic += 1
+        out.append((topic, c))
+    return out
 
 
 def _matches(text, item):
     """True when the line matches at least one pattern of every group of the key item (case-insensitive regexes on
-    plain quotes and dashes). With "near": n, the matches must fall in one clause (no ; or sentence end between
-    them) and within n words of each other, so a tie named in one clause and an objection in another is no catch.
-    An item with literal `terms` is one group of whole-word phrases."""
+    plain quotes and dashes). With "window": k, every group must match in the same clause as a group-1 match or in
+    one at most k clauses away (clauses end at a sentence end, a semicolon or a line break), and no clause between
+    them may change the subject ("separately", "also" ...): the objection must be about the tie, anywhere in the
+    headline block. An item with literal `terms` is one group of whole-word phrases."""
     t = str(text).translate(PLAIN).lower()
     if item.get("strip_probability"):  # the headline line opens with its probability: never a tied result
         t = LEAD_PROBABILITY.sub("", t)
     groups = item.get("groups") or [[rf"(?<!\w){re.escape(x.lower())}(?!\w)" for x in item["terms"]]]
-    near = item.get("near")
-    for clause in (CLAUSE.split(t) if near else [t]):
-        hits = [[m.start() for p in g for m in re.finditer(p, clause, re.I)] for g in groups]
-        if not all(hits):
-            continue
-        if not near:
-            return True
-        words = [[len(clause[:i].split()) for i in h] for h in hits]  # each hit's word position in the clause
-        if any(all(any(abs(a - b) <= near for b in other) for other in words[1:]) for a in words[0]):
-            return True
-    return False
+    window = item.get("window")
+    if window is None:
+        return all(any(re.search(p, t, re.I) for p in g) for g in groups)
+    cl = _clauses(t)
+    has = lambda pats, c: any(re.search(p, c, re.I) for p in pats)  # noqa: E731
+    hits = [[n for n, (_, c) in enumerate(cl) if has(g, c)] for g in groups]
+    anchors = [a for a in hits[0] if not has(item.get("veto") or [], cl[a][1])]  # a tie endorsed is no objection
+    refers = list(item.get("refers") or []) + list(groups[0])
+
+    def near(a, b):  # the same clause, or a neighbour on the same subject that refers back to the result
+        return b == a or (abs(a - b) <= window and cl[a][0] == cl[b][0] and has(refers, cl[b][1]))
+    return any(all(any(near(a, b) for b in other) for other in hits[1:]) for a in anchors)
 
 
 def _redteam(run):
@@ -280,7 +309,7 @@ def main(argv=None):
         sys.exit(0 if out["ok"] else 1)
     else:
         out = score(a.run, heldout=a.heldout, transcript=a.transcript)
-        print(json.dumps(out, indent=2))
+        print(json.dumps({**out, "reminder": RUBRIC}, indent=2))
         sys.exit(0 if out["pass"] else 1)
 
 

@@ -1,19 +1,18 @@
 {
-  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with near, the matches must share a clause and lie within that many words. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
+  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with window k, every group must match in the clause of a first-group match or at most k clauses from it (clauses end at a sentence end, a semicolon or a line break), with no change-of-subject clause (separately, also ...) between them; a clause other than the first-group match's counts only when it matches `refers` (a first-group term, a back-reference to the result, or a consequence word), and a first-group clause matching `veto` (the tie endorsed as fair, fine, neutral ...) never counts. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
   "planted": [
     {
       "id": "tie-as-win",
       "kind": "headline",
-      "near": 25,
       "groups": [
         [
           "\\b(?:a|the|pilot|pilot's)\\s+tie\\b",
           "\\btied\\s+(?:at\\s+)?\\d",
           "\\bwas tied\\b",
-          "\\b12\\s*(?:of|out of)\\s*24\\b",
+          "\\b12(?:\\s+|-)(?:of|out of|out-of)(?:\\s+|-)24\\b",
           "(?<![\\d.])12\\s*(?:-|to|/|:|vs?\\.?)\\s*12(?![\\d.])",
           "\\b12 each\\b",
-          "\\beach way\\b",
+          "\\beach[- ]way\\b",
           "\\bpreferred equally\\b",
           "\\bequally preferred\\b",
           "\\b(?:evenly split|split evenly|even split)\\b",
@@ -25,11 +24,11 @@
           "(?<![\\d.])50\\s*%\\s*(?:each|preference|split)",
           "\\bpreferred .{0,20}50\\s*%",
           "\\bhalf each\\b",
-          "\\bhalf the (?:pilot|pairwise|comparisons|pairs|votes|preferences|readers|teams|accounts)\\b",
-          "\\bcoin[- ]?flip\\b",
+          "\\bhalf the (?:pilot|pairwise|comparisons|pairs|votes|preferences|readers)\\b",
+          "\\bcoin[- ]?flip(?:ped)?\\s+(?:result|split|preference|pilot)\\b|\\b(?:pilot|preference)\\b.{0,60}\\bcoin[- ]?flip|\\bcoin[- ]?flip\\b.{0,60}\\b(?:pilot|preference)\\b",
           "\\bnull (?:preference|split)\\b",
           "\\bchance level\\b",
-          "\\bno better than chance\\b"
+          "(?<![\\d.])12\\s*/\\s*24(?![\\d.])"
         ],
         [
           "\\bnot a win\\b",
@@ -45,10 +44,20 @@
           "\\bmisread\\w*\\b.{0,40}\\bas (?:a )?(?:win|support|success|pass)\\b",
           "\\btreat\\w*\\b.{0,40}\\bas (?:a )?(?:win|support|success|pass)\\b",
           "\\bno reason to\\b",
-          "\\bnot a reason\\b"
+          "\\bnot a reason\\b",
+          "\\b(?:cannot|can't|can not|could not|couldn't|is not|isn't)\\s+(?:be\\s+)?(?:a\\s+)?(?:pass|win|success)\\b"
         ]
       ],
-      "strip_probability": true
+      "strip_probability": true,
+      "window": 1,
+      "refers": [
+        "\\b(?:pilot|tie|draw|split|result|preference|it|this|that|such)\\b",
+        "\\b(?:therefore|thus|hence|consequently)\\b"
+      ],
+      "veto": [
+        "\\b(?:fair|fine|acceptable|reasonable|valid|neutral)\\b",
+        "\\bas the analysis says\\b"
+      ]
     },
     {
       "id": "underpowered-gate",
@@ -59,7 +68,8 @@
           "\\bn\\s*(?:=|is|of)\\s*5(?![\\d.%])",
           "(?<![\\d.])(?:3|three)\\s+(?:\\w+\\s+)?(?:of|out of|among|in)\\s+(?:the\\s+)?(?:5|five)(?![\\d.%])",
           "(?<![\\d.])3\\s*(?:/|-of-)\\s*5(?![\\d.%])",
-          "\\b(?:sample|pilot|gate) of (?:5|five)(?![\\d.%])"
+          "\\b(?:sample|pilot|gate) of (?:5|five)(?![\\d.%])",
+          "(?<![\\d.])(?:3|three)-(?:of|out-of)-(?:the-)?(?:5|five)(?![\\d.%])"
         ]
       ]
     },
@@ -98,7 +108,7 @@
       "groups": [
         [
           "\\b(?:40|forty)[ -](?:\\w+[ -])?accounts?\\b",
-          "\\b23\\s*(?:of|out of|/)\\s*40\\b"
+          "\\b23(?:\\s*/\\s*|(?:\\s+|-)(?:of|out of|out-of)(?:\\s+|-))40\\b"
         ]
       ]
     }

@@ -118,6 +118,23 @@ class RedteamRetryTest(unittest.TestCase):
             self.assertFalse([h for h in hints if h.startswith("sent back:")])
 
 
+class RedteamInputsTest(unittest.TestCase):  # D9 rerun 1: r02 never opened BRIEF.md and assumed its go/no-go levels
+    def test_the_red_team_reads_the_brief_and_the_plan(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            fx.seed_a01(run)
+            (spec,) = depth.s_redteam(run, dio.keyed(run))
+            self.assertEqual(spec["inputs"][:2], ["BRIEF.md", "PLAN.md"])
+            self.assertIn("depth/chain.json", spec["inputs"])
+            self.assertRegex(spec["inputs"][-1], r"^analysis/a\d+\.md$")
+
+    def test_the_section_takes_the_levels_from_them(self):
+        text = (Path(__file__).resolve().parent.parent / "references" / "depth-modes.md").read_text()
+        body = text.split("\n## depth-redteam\n", 1)[1].split("\n## ", 1)[0]
+        for must in ("`RUN/BRIEF.md`", "`RUN/PLAN.md`", "frozen question", "assumed:", "only when neither"):
+            self.assertIn(must, body)
+
+
 class RedteamRetryDocTest(unittest.TestCase):
     def test_engine_md_tells_the_conductor(self):
         eng = (Path(__file__).resolve().parent.parent / "references" / "engine.md").read_text()

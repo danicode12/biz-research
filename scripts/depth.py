@@ -227,7 +227,8 @@ def s_referees(run, keys):
 
 def s_redteam(run, keys):
     return [{"mode": "depth-redteam", "key": "redteam", "model": dio.MODEL, "budget": dict(BUDGET),
-             "inputs": ["depth/chain.json", "depth/delta.json", _latest_analysis(run)]}]
+             # the brief and plan carry the frozen question: the win condition and failure levels it judges gates by
+             "inputs": ["BRIEF.md", "PLAN.md", "depth/chain.json", "depth/delta.json", _latest_analysis(run)]}]
 
 
 def s_predict(run, keys):
