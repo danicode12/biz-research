@@ -44,6 +44,7 @@ class ConsensusTest(unittest.TestCase):
 
     def test_unusable_rows_are_refused(self):
         _, ok, why = self.consensus(mechanism=[{"step": "x", "rows": ["c09-001"]}])
+        self.assertFalse(ok)
         self.assertIn("not usable", why)
 
     def test_campaign_judge_modes_are_unchanged(self):  # baseline: a rank judge still checks analysis/judges/
@@ -82,12 +83,15 @@ class ThesisTest(unittest.TestCase):
 
     def test_attack_names_consensus_claims_and_the_rival_is_the_consensus_card(self):
         _, ok, why = self.thesis(attack=[{"claim": "C9", "rows": ["c02-002"]}])
+        self.assertFalse(ok)
         self.assertIn("attack must list consensus claims (C1, C2)", why)
         _, ok, why = self.thesis(direction="anomaly", discriminating_check={"check": "x", "rival": "o99"})
+        self.assertFalse(ok)
         self.assertIn(f'"rival": "{self.cons}"', why)
 
     def test_a_contrarian_card_takes_another_position(self):
         _, ok, why = self.thesis(direction="contrarian", spec={"contrarian": True}, position_id="enter-commercial")
+        self.assertFalse(ok)
         self.assertIn("position_id must differ", why)
 
     def test_folder_blind_cites_only_the_public_pack(self):
@@ -121,6 +125,16 @@ class ThesisTest(unittest.TestCase):
         _, ok, why = fx.finish(self.run, "strategist", {"mode": "consensus", "key": "x"},
                                lambda j: {f"depth/cards/{j}.json": {}})
         self.assertIn("mode 'consensus' is not a depth mode of a strategist job", why)
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "consensus", "key": "x2"},
+                               lambda j: {f"depth/x/{j}.json": {}})
+        self.assertIn("mode 'consensus' is not a depth mode of an analyze job", why)
+
+    def test_a_thesis_needs_a_known_direction(self):
+        for k, spec in (("none", {}), ("bogus", {"direction": "bogus"})):
+            _, ok, why = fx.finish(self.run, "strategist", {"mode": "thesis", "key": f"depth:thesis:{k}", **spec},
+                                   lambda j: {f"depth/cards/{j}.json": fx.thesis_card(j, "else", self.cons)})
+            self.assertFalse(ok)
+            self.assertIn("a thesis job needs a direction, one of", why)
 
 
 class DiscoveryCardTest(unittest.TestCase):
@@ -150,6 +164,31 @@ class DiscoveryCardTest(unittest.TestCase):
         _, ok, why = fx.finish(self.run, "strategist", {"mode": "thesis", "direction": "demand-pull", "key": "t3"},
                                lambda j: {f"depth/cards/{j}.json": fx.thesis_card(j, "demand-pull", self.cons, **extras)})
         self.assertTrue(ok, why)
+
+
+class NoFlagTest(unittest.TestCase):
+    """A run without `depth: v1` stays baseline: a depth mode name alone never routes a job to depth_cards."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        plan = json.loads((self.run / "plan.json").read_text())
+        del plan["depth"]
+        fx.write(self.run, "plan.json", plan)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_collect_job_with_a_depth_mode_name_validates(self):
+        row = {"id": "x", "state": "found", "snapshot": "sources/a.txt", "claim": "c", "quote": "Q"}
+        _, ok, why = fx.finish(self.run, "collect", {"mode": "extract", "key": "gap:1"},
+                               lambda j: {f"evidence/{j}.jsonl": json.dumps({**row, "id": f"{j}-001"}) + "\n"})
+        self.assertTrue(ok, why)
+
+    def test_a_consensus_judge_gets_the_baseline_mode_check(self):
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "consensus", "key": "depth:consensus"},
+                               lambda j: {f"depth/cards/{j}.json": fx.consensus_card(j)})
+        self.assertFalse(ok)
+        self.assertIn("judge spec mode must be one of", why)
 
 
 if __name__ == "__main__":

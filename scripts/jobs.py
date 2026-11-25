@@ -360,7 +360,8 @@ def check_result(run, jid):
                 if gaps:
                     return (f"no verdict line for {', '.join(gaps[:10])}{' and more' if len(gaps) > 10 else ''}: write "
                             "one line per claim and lens (verdict unverified, with the reason, for a lens you could not apply)")
-            if job["type"] in ANALYSIS_TYPES and job.get("mode") not in DEPTH_MODES:
+            depth_mode = job.get("mode") in DEPTH_MODES and flags(run).get("depth") == "v1"
+            if job["type"] in ANALYSIS_TYPES and not depth_mode:
                 import analysis_jobs  # here, not at the top: analysis_jobs imports model, which imports merge
                 if why := analysis_jobs.problem(run, job, res):
                     return why

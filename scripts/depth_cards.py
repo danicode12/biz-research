@@ -1,6 +1,6 @@
 """Result checks for the depth stage's job modes (blueprint v4 R1-R2). jobs.check_result calls problem() for every
 complete result; it returns '' or the reason the result is refused, so the job reruns with it (one of MAX_ATTEMPTS).
-A job with no depth mode, in a run without `depth: v1`, is never checked here: the baseline is unchanged."""
+A run without `depth: v1` is never checked here, whatever its jobs' modes are called: the baseline is unchanged."""
 import re
 
 import depth_io as dio
@@ -17,10 +17,13 @@ HOOKS = []  # checks for jobs without a depth mode (a sweep, a discovery a01, a 
 
 def problem(run, job, res):
     run = run_dir(run)
+    if not dio.depth_on(run):  # a no-flag run is the baseline, whatever a job's mode is called
+        return ""
     m = job.get("mode")
     if m in jobs.DEPTH_MODES:
         fn = CHECKS.get((job["type"], m))
-        return fn(run, job, res) if fn else f"mode {m!r} is not a depth mode of a {job['type']} job"
+        t = job["type"]
+        return fn(run, job, res) if fn else f"mode {m!r} is not a depth mode of {'an' if t[:1] in 'aeiou' else 'a'} {t} job"
     for hook in HOOKS:
         if why := hook(run, job, res):
             return why
@@ -167,6 +170,9 @@ def check_thesis(run, job, res):
     if job["mode"] == "inherited":
         return thesis_problem(run, job["id"], card, "inherited", dio.ledger(run))
     d = job.get("direction")
+    if d not in dio.DECISION_DIRECTIONS + dio.DISCOVERY_DIRECTIONS:
+        known = ", ".join(dict.fromkeys(dio.DECISION_DIRECTIONS + dio.DISCOVERY_DIRECTIONS))
+        return f"a thesis job needs a direction, one of {known} (spec has {d!r})"
     public = set(dio.pack_ids(run, "public")) if d == "folder-blind" else None
     return thesis_problem(run, job["id"], card, f"thesis:{d}", dio.ledger(run), d, bool(job.get("contrarian")), public)
 
