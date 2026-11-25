@@ -635,3 +635,68 @@ CHECKS.update({("judge", "depth-rank"): check_rank, ("judge", "predict-match"): 
                ("redteam", "referee"): check_referee, ("redteam", "predict"): check_predict,
                ("redteam", "depth-redteam"): check_depth_redteam})
 HOOKS.append(sweep_hook)
+
+
+# --- analyze:redteam under depth: every flag answered, and the two sections the writer reads ---------------------------
+ANSWER_GROUPS = ("all", "referee", "local")
+
+
+def check_answer(run, job, res):
+    """R2 consumption: answer every flag of the job's group (fixed, or rejected with a row); 'all' and 'referee' write
+    'Beyond the expert default' (one entry per credited delta), 'all' and 'local' write 'Where local and web evidence
+    disagree' (both rows of every reconcile pair). Each answer has the shape depth_gate.rejected reads: an object with
+    a string flag ID and, when it has rows, a list of row IDs; a rejection counts only as depth_gate.rejected counts
+    it (a usable row other than the flag's own rows), so mark-done accepts no rejection the gate and the swap ignore."""
+    import depth_gate
+    jid, grp = job["id"], job.get("flags", "all")
+    if grp not in ANSWER_GROUPS:
+        return f"spec flags is one of {', '.join(ANSWER_GROUPS)}"
+    md = run_dir(run) / "analysis" / f"{jid}.md"
+    ans = dio.load_dict(dio.ddir(run) / "answers" / f"{jid}.json").get("answers")
+    if not md.exists() or not isinstance(ans, list):
+        return f"write analysis/{jid}.md and depth/answers/{jid}.json"
+    for a in ans:
+        if not (isinstance(a, dict) and isinstance(a.get("flag"), str)):
+            return 'each answer is an object: {"flag" (its ID, a string), "status": "fixed|rejected", "rows", "note"}'
+        if "rows" in a and not _ids(a["rows"]):
+            return f"answer {a['flag']}: rows is a list of row IDs (strings)"
+    led = dio.ledger(run)
+    by = {a["flag"]: a for a in ans}
+    for f in depth_gate.build_flags(run):
+        if grp != "all" and depth_gate.group(f) != grp:
+            continue
+        a = by.get(f["id"])
+        if not (a and a.get("status") in ("fixed", "rejected")):
+            return f"answer flag {f['id']}: fixed (a number or card moved) or rejected with a row"
+        if a["status"] == "rejected" and not depth_gate.rejected(by, f["id"], led, f["rows"]):
+            own = [r for r in f["rows"] if isinstance(r, str)]
+            return (f"flag {f['id']} is rejected: cite the usable row that rejects it"
+                    + (f" (not one of the flag's own rows: {', '.join(own)})" if own else ""))
+        if a["status"] == "fixed" and not dio.filled(a.get("note")):
+            return f"flag {f['id']} is fixed: say what moved (note)"
+    text = md.read_text(encoding="utf-8")
+    if grp in ("all", "referee"):
+        sec = dio.section(text, "beyond the expert default")
+        if sec is None:
+            return 'the analysis needs a "## Beyond the expert default" section'
+        credited = [g["id"] for g in depth_gate.gate(run, answers=by) if g["credited"]]
+        miss = [d for d in credited if f"[delta:{d}]" not in sec]
+        if miss:
+            return f"Beyond the expert default needs one entry per credited delta: missing {', '.join(miss)}"
+    if grp in ("all", "local"):
+        sec = dio.section(text, "where local and web evidence disagree")
+        if sec is None:
+            return 'the analysis needs a "## Where local and web evidence disagree" section'
+        rec = dio.reconcile(run)
+        if rec.get("status") != "complete":
+            if "reconcile not run" not in sec.lower():
+                return 'reconcile did not run: say "reconcile not run" in that section'
+        else:
+            miss = [i for p in rec.get("pairs") or [] if isinstance(p, dict)
+                    for i in (p.get("winner"), p.get("loser")) if i not in sec]
+            if miss:
+                return f"name both rows of every reconcile pair in that section: missing {', '.join(miss[:4])}"
+    return ""
+
+
+CHECKS.update({("analyze", "depth-answer"): check_answer})
