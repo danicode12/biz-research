@@ -180,7 +180,7 @@ class DepthDryRunTest(unittest.TestCase):
         self.wave(ids, fail)
         return ids
 
-    def through_answer(self):
+    def through_answer(self, redteam_blocked=False):
         for name in ("reconcile", "consensus", "inherited", "theses"):
             self.step(name)
         self.assertEqual(len(dio.live_cards(self.run)), 6)  # consensus, inherited and four theses
@@ -209,6 +209,17 @@ class DepthDryRunTest(unittest.TestCase):
         self.assertEqual(depth.status(self.run)["verify_ids"], [])
         self.assertTrue(depth_gate.gate(self.run)[0]["conditions"]["e"])
         for name in ("flags", "referees", "redteam", "predict", "predict-match", "rederive"):
+            if name == "redteam" and redteam_blocked:  # review I4: refused its analysis once, then sent back
+                (rt,) = create(self.run, "redteam")
+                fx.write(self.run, f"jobs/{rt}.result.json",
+                         {"status": "blocked", "routes": ["analysis/a02.md: refused: auto mode classifier"]})
+                self.assertTrue(jobs.validate(self.run, rt)[0])
+                st = depth.status(self.run)
+                self.assertEqual((st["redteam_blocked"]["retry"], dio.job_state(self.run, rt)), ("sent back", "pending"))
+                self.assertEqual(depth.ready(self.run, "answer"), "waiting for redteam, predict-match, rederive")
+                self.wave([rt])
+                self.assertIsNone(depth.status(self.run)["redteam_blocked"])
+                continue
             self.step(name)
         self.assertEqual(len(dio.complete_keys(self.run, "depth:predict:")), 3)
         self.assertEqual({f["origin"] for f in depth_gate.build_flags(self.run)}, {"reconcile", "assumption", "implied"})
@@ -224,7 +235,7 @@ class DepthDryRunTest(unittest.TestCase):
         return answer
 
     def test_owner_run_retries_once_and_ships(self):
-        self.through_answer()
+        self.through_answer(redteam_blocked=True)
         self.step("retry")
         st = depth.status(self.run)
         self.assertEqual((st["consumption"], st["credited"], st["lead"]), ("consumed", ["d1"], dio.consensus(self.run)[0]))

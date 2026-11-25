@@ -23,7 +23,7 @@ import depth_io as dio
 import depth_memo
 import depth_rank
 import jobs
-from common import SKILL_DIR, flags, is_internal, log_since_carry, own_specs, plan_flags, run_dir
+from common import SKILL_DIR, flags, is_internal, log_event, log_since_carry, own_specs, plan_flags, run_dir, write_atomic
 
 BUDGET = {"searches": 15, "fetched": 15}  # jobs.new_job zeroes Firecrawl and adds its hint under **Firecrawl:** off
 SMALL = {"searches": 10, "fetched": 10}
@@ -388,13 +388,68 @@ NOT_CONSUMED_FIX = ("depth stage not consumed: analyze:redteam failed after its 
                     f'"{depth_memo.NOT_CONSUMED}"')
 
 
-def void_reason(run, q, qwhy, cons):
+RT_SENT_BACK = "sent back: depth red team "
+
+
+def _redteam_end(run, jid, state):
+    """Why a depth red team ended without a result: its routes when blocked, its failure reason when failed."""
+    if state == "blocked":
+        routes = [r for r in (jobs._result(run, jid) or {}).get("routes") or [] if isinstance(r, str)]
+        return "; ".join(routes) or "no route given"
+    if state == "failed":
+        m = run_dir(run) / "jobs" / f"{jid}.failed"
+        return (m.read_text(encoding="utf-8").split("\n", 1) + [""])[1].strip() if m.exists() else "failed"
+    return state
+
+
+def _redteam_state(run, keys):
+    """The depth red team's end, read only: None while it has not ended blocked, failed or not_found (or for a
+    baseline red team, which has no depth mode), else {"job", "state", "why", "retry": "due" | "spent"}."""
+    run = run_dir(run)
+    jid = keys.get("redteam")
+    if not jid or dio.spec(run, jid).get("mode") != "depth-redteam":
+        return None
+    state = dio.job_state(run, jid)
+    if state not in depth_gate.FAILED:
+        return None
+    hints = dio.spec(run, jid).get("hints")
+    spent = isinstance(hints, list) and any(isinstance(h, str) and h.startswith(RT_SENT_BACK) for h in hints)
+    return {"job": jid, "state": state, "why": _redteam_end(run, jid, state), "retry": "spent" if spent else "due"}
+
+
+def redteam_retry(run, keys):
+    """Review I4: the depth red team (key redteam, mode depth-redteam) that ended blocked, failed or not_found is sent
+    back exactly once: its spec gains a `sent back:` hint naming why, which changes its hash, so it is pending and the
+    next wave relaunches it. Returns _redteam_state with retry "sent back" when this call sent it back, "spent" when
+    the retry ran and ended the same way (void_reason, in a trial, and fix_lines, in an owner run, take it from
+    there), and None otherwise. Never a silent skip."""
+    rt = _redteam_state(run, keys)
+    if not rt or rt["retry"] == "spent":
+        return rt
+    run = run_dir(run)
+    spec = jobs._spec(run, rt["job"])
+    hints = [h for h in spec.get("hints") or [] if isinstance(h, str)] if isinstance(spec.get("hints"), list) else []
+    spec["hints"] = hints + [f"{RT_SENT_BACK}{rt['state']}: {rt['why']}. Read every input in full; if one is still "
+                             "missing or refused, end blocked again with its route"]
+    write_atomic(run / "jobs" / f"{rt['job']}.json", json.dumps(spec, indent=2, ensure_ascii=False))
+    log_event(run, "depth", f"{rt['job']}: the depth red team ended {rt['state']} ({rt['why']}): sent back once")
+    return {**rt, "retry": "sent back"}
+
+
+def _redteam_spent(run, keys):
+    rt = _redteam_state(run, keys)
+    return rt if rt and rt["retry"] == "spent" else None
+
+
+def void_reason(run, q, qwhy, cons, keys=None):
     """Why a trial's question is void (blueprint R2, §7.1): a quorum below its bar, or analyze:redteam failed after its
     split retry; '' otherwise and in an owner run."""
     if not dio.is_trial(run):
         return ""
     if q == "skipped":
         return f"stage skipped: {qwhy}"
+    if rt := _redteam_spent(run, dio.keyed(run) if keys is None else keys):
+        return f"depth red team {rt['state']} after its retry: {rt['why']}"
     return "analyze:redteam failed after its split retry" if cons == "void" else ""
 
 
@@ -414,7 +469,10 @@ def fix_lines(run, keys=None):
     q, qwhy = depth_gate.quorum(run, keys)
     if q == "skipped":  # the baseline red team ran: its analyze:redteam is no consumption of the stage
         return [SKIPPED.format(why=qwhy)]
-    return [NOT_CONSUMED_FIX] if depth_gate.consumption(run, keys) == "not-consumed" else []
+    out = [NOT_CONSUMED_FIX] if depth_gate.consumption(run, keys) == "not-consumed" else []
+    if rt := _redteam_spent(run, keys):
+        out.append(f"depth red team did not run ({rt['state']} after its retry): {rt['why']}")
+    return out
 
 
 def write_hold(run, keys=None):
@@ -426,7 +484,7 @@ def write_hold(run, keys=None):
     keys = dio.keyed(run) if keys is None else keys
     q, qwhy = depth_gate.quorum(run, keys)
     cons = depth_gate.consumption(run, keys)
-    _void(run, void_reason(run, q, qwhy, cons))
+    _void(run, void_reason(run, q, qwhy, cons, keys))
     if (dio.ddir(run) / "void.json").exists():
         return "the question is void (depth/void.json): no memo is written or graded"
     if q == "skipped":
@@ -485,6 +543,7 @@ def specs(run, step, out=None):
     `jobs.py new RUN <type> @<file>` (when count > 0); J1 makes a rerun after a resume create nothing twice."""
     run = run_dir(run)
     keys = dio.keyed(run)
+    redteam_retry(run, keys)  # a blocked or failed depth red team runs once more before any step after it
     if why := ready(run, step, keys):
         raise ValueError(why)
     if step in ("reconcile", "consensus", "inherited", "theses", "deepen", "rederive"):
@@ -507,6 +566,7 @@ def status(run, today=None):
     run = run_dir(run)
     d = dio.ddir(run)
     keys = dio.keyed(run)
+    rt = redteam_retry(run, keys)
     if dio.key_state(run, "analyze:reconcile", keys) in depth_gate.FAILED:
         dio.dump(d / "reconcile.json", {"status": "not run"})
     sel = depth_rank.select(run, keys, today)  # ValueError on an unreadable selection.json: main prints it
@@ -522,7 +582,7 @@ def status(run, today=None):
     dio.dump(d / "gate.json", {"deltas": depth_gate.gate(run, keys=keys)})
     dio.dump(d / "swap.json", sw)
     dio.dump(d / "hits.json", h)
-    _void(run, void_reason(run, q, qwhy, cons))
+    _void(run, void_reason(run, q, qwhy, cons, keys))
     todo = [s for s in STEPS if not ready(run, s, keys)
             and any(dio.key_state(run, x["key"], keys) == "absent" for x in build_specs(run, s, keys))]
     out = {"quorum": q, "quorum_why": qwhy, "consumption": cons, "void": (d / "void.json").exists(),
@@ -530,7 +590,9 @@ def status(run, today=None):
            "credited": h["credited"],
            "memo_first_line": None if q == "skipped" else depth_memo.first_line(cons, h["credited"]),
            "verify_ids": premise_unsent(run, keys),
-           "not_run": sorted(k for k, j in keys.items() if k.startswith(NOT_RUN) and dio.job_state(run, j) in depth_gate.FAILED),
+           "not_run": sorted([k for k, j in keys.items() if k.startswith(NOT_RUN) and dio.job_state(run, j) in depth_gate.FAILED]
+                             + (["redteam"] if rt and rt["retry"] == "spent" else [])),
+           "redteam_blocked": rt,
            "fix_list": fix_lines(run, keys), "ready": todo, "write_hold": write_hold(run, keys),
            "depth_fix": depth_fix(run), "promoted_sweep": psweep}
     dio.dump(d / "status.json", out)
