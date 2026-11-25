@@ -48,7 +48,11 @@ class DepthStageDocsTest(unittest.TestCase):
                      "refuses a plan flag edited after the approval", "engine 3.7: fix <row>",
                      "**After `chain`, always**", "premise rows not sent to verification yet",
                      # the conductor reads these fields of depth.py status (as built in Tasks 9 and 10)
-                     "`write_hold`", "`depth_fix`", "`promoted_sweep`", "--ids <its `verify_ids`>", "depth/void.json"):
+                     "`write_hold`", "`depth_fix`", "`promoted_sweep`", "--ids <its `verify_ids`>", "depth/void.json",
+                     # a depth run types judge and strategist at launch, or wave.js skips the depth jobs as untyped
+                     "plus judge and strategist in a depth run",
+                     "A depth run also passes `judge` and `strategist` to `mark-launch --typed`",
+                     "wave.js skips them as untyped"):
             self.assertIn(must, eng)
         s1 = eng[eng.index("## 1. Before the first wave"):eng.index("\n2. ", eng.index("## 1. Before the first wave"))]
         self.assertLess(s1.index("depth.py preflight RUN"), s1.index("jobs.py lock RUN"))  # before the lock
