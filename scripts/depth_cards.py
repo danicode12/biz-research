@@ -432,22 +432,47 @@ def _funds_problem(cid, v, led):
     return ""
 
 
+def _pass_needs(b, v, led):
+    """'' when a pass carries the field depth_rank.bar_pass reads for bar b; else what it must carry."""
+    import depth_rank
+    if b == "D2":
+        return "" if dio.usable(led, v.get("win_row")) else "D2 names a usable win_row (a non-incumbent's win)"
+    if b == "B1":
+        return ("" if dio.usable(led, v.get("date_row")) and dio.usable(led, v.get("perf_row"))
+                else "B1 names a usable date_row and perf_row (non-vendor rows)")
+    if b == "B4":
+        return "" if v.get("signals") else "B4 lists its signals [{row, rung}]"
+    if b == "B5":
+        return "" if v.get("funds") else 'B5 lists its funds [{fund, "led": true, row}]'
+    rows = [r for r in v.get("rows") or [] if dio.usable(led, r)]
+    if b in depth_rank.CALC_BARS:
+        return "" if any(r.startswith("calc-") for r in rows) else "a calc bar cites a usable calc- row in rows"
+    return "" if rows else "a usable row in rows"
+
+
 def _bar_problem(cid, b, v, led):
-    """One judge verdict on one judged bar: the shape bar_pass reads, so a verdict never counts for less than it says."""
+    """One judge verdict on one judged bar, checked for the fields depth_rank.bar_pass reads: a field of the wrong
+    shape is refused, and a pass must carry what bar_pass counts (D2 a usable win_row, a calc bar a usable calc- row,
+    B1 usable date_row and perf_row, B4 signals, B5 funds, any other bar a usable row). Whether the pass then holds
+    (the date windows, rungs, vendor rows, three lead funds) is the code rules' call, never a refusal."""
     import depth_rank
     if not (isinstance(v.get("pass"), bool) or v.get("na") is True) or not dio.filled(v.get("why")):
         return f"{cid} {b}: give pass (true|false) or na, and why"
     if "rows" in v and not _ids(v["rows"]):
         return f"{cid} {b}: rows must be a list of row IDs"
+    if b == "B4" and "signals" in v and not (isinstance(v["signals"], list) and all(
+            isinstance(s, dict) and isinstance(s.get("row"), str) for s in v["signals"])):
+        return f"{cid} B4: B4 signals lists {{row, rung}} entries, each row a row ID"
+    if b == "B5" and (why := _funds_problem(cid, v, led)):
+        return why
     if v.get("na") is True:
         if b not in depth_rank.NA_BARS:
             return f"{cid} {b}: only {', '.join(depth_rank.NA_BARS)} may be na; give pass true|false"
         if not any(r.startswith("calc-") and dio.usable(led, r) for r in v.get("rows") or []):
             return f"{cid} {b}: {b} N/A cites its bridge calc row in rows (a usable calc- row)"
-    if v.get("pass") is True and not (v.get("rows") or v.get("signals") or v.get("funds") or v.get("date_row")
-                                      or v.get("win_row")):
-        return f"{cid} {b}: a pass cites its rows (a calc bar its calc row, D2 its win_row)"
-    return _funds_problem(cid, v, led) if b == "B5" else ""
+    if v.get("pass") is True and (need := _pass_needs(b, v, led)):
+        return f"{cid} {b}: a pass cites its rows: {need}"
+    return ""
 
 
 def check_rank(run, job, res):
@@ -478,6 +503,8 @@ def check_rank(run, job, res):
                 return why
         if not isinstance(bars["B0"].get("certifies_control"), bool):
             return f"{cid} B0: certifies_control true|false, from the group-a row"
+        if "rows" in bars["B0"] and not _ids(bars["B0"]["rows"]):
+            return f"{cid} B0: rows must be a list of row IDs"
         if type(p.get("order")) is not int or p["order"] < 1:
             return f"{cid}: order is an integer, 1 = best within its tier"
         if not isinstance(p.get("attack_holds"), list):
@@ -489,8 +516,9 @@ def check_rank(run, job, res):
         if "below_consensus_rows" in p and not _ids(p["below_consensus_rows"]):
             return f"{cid}: below_consensus_rows must be a list of row IDs"
     cons_id, cons = dio.consensus(run, cards)
+    # every placement is scored, consensus card or not: a shape that would crash depth_rank.select is refused here
+    tier = {c: depth_rank.placement_score(run, c, cards[c], cons, pl[c], led) for c in pl}
     if cons_id in pl:
-        tier = {c: depth_rank.placement_score(run, c, cards[c], cons, pl[c], led) for c in pl}
         for cid, p in pl.items():
             if (cid != cons_id and dio.is_departure(cards[cid]) and tier[cid] == tier[cons_id]
                     and p["order"] > pl[cons_id]["order"]):
@@ -524,8 +552,8 @@ def check_referee(run, job, res):
     if not (isinstance(majors, list) and len(majors) <= 3):
         return "majors: at most three, ranked"
     for n, m in enumerate(majors, 1):
-        if not (isinstance(m, dict) and m.get("rank") == n and dio.filled(m.get("target")) and dio.filled(m.get("claim"))
-                and _ids(m.get("rows"))):
+        if not (isinstance(m, dict) and type(m.get("rank")) is int and m["rank"] == n and dio.filled(m.get("target"))
+                and dio.filled(m.get("claim")) and _ids(m.get("rows"))):
             return "each major needs rank (1, 2, 3 in order), target (a card or delta ID), claim and rows (row IDs)"
     if fm == "M3":
         rulings = {r.get("delta"): r for r in f.get("rulings") or [] if isinstance(r, dict)}
@@ -587,8 +615,11 @@ def sweep_hook(run, job, res):
     if missing:
         return f"log every sweep query in searchlog/{job['id']}.tsv: missing {missing[:3]}"
     names = sw.get("found_names")
-    if not (isinstance(names, list) and all(isinstance(n, str) and depth_rank.name_tokens(n) for n in names)):
+    if not (isinstance(names, list) and all(isinstance(n, str) and depth_rank.name_key(n) for n in names)):
         return "sweep.found_names lists names: every company or product found, each a non-empty string (empty when none)"
+    if bare := [n for n in names if not depth_rank.name_tokens(n)]:
+        return (f"sweep.found_names entry {bare[0]!r} is only a legal suffix: give the company's name "
+                f"({', '.join(sorted(depth_rank.LEGAL_SUFFIXES))} are dropped when names are matched)")
     if not isinstance(sw.get("competitors"), list):
         return "sweep.competitors must be a list (empty when none)"
     if any(not (isinstance(c, dict) and isinstance(c.get("name"), str) and depth_rank.name_key(c["name"]))

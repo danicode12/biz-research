@@ -8,11 +8,30 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import depth_cards
 import depth_fixture as fx
+import depth_io as dio
+import depth_rank
 
 Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc (blueprint §3)
                "why": "residential universe: Q2 applies only to commercial cards"}}
 Q2_PASS = {"Q2": {"pass": True, "rows": ["calc-002"], "why": "ties to the carried total"}}
+FUNDS = [{"fund": f"Fund {x}", "led": True, "row": r} for x, r in (("A", "c01-001"), ("B", "c01-003"), ("C", "c02-002"))]
+DISCOVERY = {  # passing discovery verdicts, each carrying the field bar_pass reads (B2 is code)
+    "B1": {"pass": True, "date_row": "c02-003", "perf_row": "c01-001", "why": "dated, non-vendor"},
+    "B3": {"pass": True, "rows": ["calc-002"], "why": "share of the buyer universe"},
+    "B4": {"pass": True, "signals": [{"row": "c01-001", "rung": "solution-spend"}, {"row": "c02-003", "rung": "behavioural"}],
+           "vs_control": True, "why": "spend and behaviour"},
+    "B5": {"pass": True, "funds": FUNDS, "why": "three lead funds"},
+    "B6": {"pass": True, "rows": ["calc-002"], "why": "milestones"}}
+
+
+def drop_consensus(run, cons):
+    """Relabel the consensus card: the run has no consensus card (a non-departure card stays)."""
+    p = dio.ddir(run) / "cards" / f"{cons}.json"
+    c = json.loads(p.read_text())
+    c["origin"] = "other"
+    p.write_text(json.dumps(c))
 
 
 class RankTest(unittest.TestCase):
@@ -57,6 +76,37 @@ class RankTest(unittest.TestCase):
     def test_a_d2_pass_may_cite_only_its_win_row(self):  # bar_pass passes D2 on a dated win_row
         pl = self.both(below=[self.own])
         pl[0]["bars"]["D2"] = {"pass": True, "win_row": "c01-003", "why": "Firm Q won school work in 2025"}
+        _, ok, why = self.rank(pl)
+        self.assertTrue(ok, why)
+
+    def test_a_pass_carries_the_field_bar_pass_reads(self):  # else the verdict counts for less than it says
+        cases = [("D2", {"pass": True, "rows": ["c01-003"], "why": "w"}, "D2 names a usable win_row"),
+                 ("D2", {"pass": True, "win_row": ["c01-003"], "why": "w"}, "D2 names a usable win_row"),
+                 ("D2", {"pass": True, "win_row": "zz-999", "why": "w"}, "D2 names a usable win_row"),
+                 ("D1", {"pass": True, "signals": [{"row": "c01-001"}], "why": "w"}, "a usable calc- row"),
+                 ("D1", {"pass": True, "rows": ["c01-001"], "why": "w"}, "a usable calc- row"),
+                 ("Q2", {"pass": True, "rows": ["zz-999"], "why": "w"}, "a usable row in rows")]
+        for n, (b, v, msg) in enumerate(cases, 1):
+            pl = self.both(below=[self.own])
+            pl[0]["bars"][b] = v
+            _, ok, why = self.rank(pl, key=f"k{n}")
+            self.assertFalse(ok, (b, v))
+            self.assertIn("a pass cites its rows", why)
+            self.assertIn(msg, why)
+
+    def test_b0_rows_are_row_ids(self):
+        for n, rows in enumerate((5, "c02-001", [1]), 1):
+            pl = self.both(below=[self.own])
+            pl[0]["bars"]["B0"] = {"certifies_control": False, "rows": rows, "why": "w"}
+            _, ok, why = self.rank(pl, key=f"k{n}")
+            self.assertFalse(ok, rows)
+            self.assertIn("B0: rows must be a list of row IDs", why)
+
+    def test_a_non_departure_card_needs_no_below_consensus_row(self):  # R1.8 binds departures only
+        other = fx.seed_done(self.run, "strategist", {"mode": "thesis", "direction": "defer", "key": "depth:thesis:defer"},
+                             lambda j: {f"depth/cards/{j}.json": fx.thesis_card(j, "defer", self.cons, origin="other")})
+        self.assertFalse(dio.is_departure(dio.live_cards(self.run)[other]))
+        pl = self.both(below=[self.own]) + [fx.placement(other, {**fx.passing(fx.DECISION_FIRST), **Q2_NA}, order=3)]
         _, ok, why = self.rank(pl)
         self.assertTrue(ok, why)
 
@@ -143,6 +193,84 @@ class FundsTest(unittest.TestCase):
             self.assertIn('each B5 fund needs fund, "led": true and a usable dated row', why)
 
 
+class DiscoveryRankTest(unittest.TestCase):
+    """Discovery bars; a run with no consensus card; malformed shapes never reach select (crash safety)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, qtypes, consensus=True):
+        run = fx.make_run(tempfile.mkdtemp(dir=self.tmp.name), qtypes=qtypes)
+        cons, (th,) = fx.seed_cards(run)
+        if not consensus:
+            drop_consensus(run, cons)
+        bars = dict(DISCOVERY) if "discovery" in qtypes else {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}
+        return run, [fx.placement(cons, json.loads(json.dumps(bars)), order=1),
+                     fx.placement(th, json.loads(json.dumps(bars)), order=1)]
+
+    def rank(self, run, pl, key="depth-rank:1"):
+        return fx.finish(run, "judge", {"mode": "depth-rank", "key": key},
+                         lambda j: {f"depth/rank/{j}.json": {"placements": pl}})
+
+    def test_discovery_passes_carry_their_fields(self):
+        run, pl = self.make(("discovery",))
+        _, ok, why = self.rank(run, pl)
+        self.assertTrue(ok, why)
+        for n, (b, v, msg) in enumerate((
+                ("B1", {"pass": True, "rows": ["c02-003"], "why": "w"}, "B1 names a usable date_row and perf_row"),
+                ("B4", {"pass": True, "rows": ["c01-001"], "vs_control": True, "why": "w"}, "B4 lists its signals"),
+                ("B5", {"pass": True, "rows": ["c01-001"], "why": "w"}, "B5 lists its funds")), 1):
+            run, pl = self.make(("discovery",))
+            pl[0]["bars"][b] = v
+            _, ok, why = self.rank(run, pl, key=f"k{n}")
+            self.assertFalse(ok, b)
+            self.assertIn(msg, why)
+
+    def test_malformed_signals_are_refused_with_no_consensus_card(self):
+        run, pl = self.make(("discovery",), consensus=False)
+        self.assertIsNone(dio.consensus(run)[0])
+        pl[0]["bars"]["B4"] = {"pass": True, "signals": 5, "vs_control": True, "why": "w"}
+        _, ok, why = self.rank(run, pl)
+        self.assertFalse(ok)
+        self.assertIn("B4 signals lists {row, rung} entries", why)
+
+    def test_a_result_check_rank_accepts_never_crashes_select(self):  # property: done implies select is safe
+        values = [5, "c01-001", [1], {"a": 1}, None, True, [{"row": 5}], [{"fund": 1, "led": True, "row": "c01-001"}]]
+        fields = {"B0": ("rows", "certifies_control"), "B1": ("pass", "date_row", "perf_row"),
+                  "B4": ("signals", "vs_control"), "B5": ("funds",), "D1": ("pass", "na", "rows"),
+                  "D2": ("rows", "win_row"), "Q2": ("na", "rows", "why")}
+        top = ("bars", "order", "attack_holds", "below_consensus_rows", "card")
+        for qtypes in (("decision", "market"), ("discovery",)):
+            for consensus in (True, False):
+                run, base = self.make(qtypes, consensus)
+                jids = fx.seed_rank(run, [base, base, base])
+                job = dio.spec(run, jids[0])
+                path = dio.ddir(run) / "rank" / f"{jids[0]}.json"
+                muts = [(i, b, k, v) for i in (0, 1) for b, ks in fields.items() for k in ks for v in values] + [(i, None, k, v) for i in (0, 1) for k in top for v in values]
+                accepted = 0
+                for i, b, k, v in muts:
+                    pl = json.loads(json.dumps(base))
+                    if b is None:
+                        pl[i][k] = v
+                    else:
+                        pl[i]["bars"][b] = {**pl[i]["bars"].get(b, {"pass": True, "why": "w"}), k: v}
+                    dio.dump(path, {"placements": pl})
+                    with self.subTest(qtypes=qtypes, consensus=consensus, i=i, bar=b, field=k, value=v):
+                        if depth_cards.problem(run, job, {"status": "complete", "outputs": []}):
+                            continue
+                        accepted += 1
+                        (dio.ddir(run) / "selection.json").unlink(missing_ok=True)
+                        led = dio.ledger(run)
+                        cards = dio.live_cards(run)
+                        _, cons = dio.consensus(run, cards)
+                        for p in pl:
+                            depth_rank.placement_score(run, p["card"], cards[p["card"]], cons, p, led)
+                        depth_rank.select(run)
+                self.assertGreater(accepted, 0)  # some mutations are harmless (an extra field), so the loop ran
+
+
 class PredictRefereeRedteamTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -189,6 +317,9 @@ class PredictRefereeRedteamTest(unittest.TestCase):
         _, ok, why = self.referee("M6", {"failure_mode": "M4", "majors": []})
         self.assertIn('"failure_mode": "M6"', why)
         _, ok, why = self.referee("M6", {"failure_mode": "M6", "majors": [{**major(1), "rows": [1]}]}, key="m6b")
+        self.assertIn("each major needs rank", why)
+        _, ok, why = self.referee("M6", {"failure_mode": "M6", "majors": [{**major(1), "rank": True}]}, key="m6c")
+        self.assertFalse(ok)
         self.assertIn("each major needs rank", why)
 
     def test_the_depth_red_team_writes_its_three_lines(self):  # R2 step-3 lines
@@ -249,6 +380,9 @@ class SweepTest(unittest.TestCase):
             _, ok, why = self.sweep(block, fx.sweep_queries(), key=f"f{n}")
             self.assertFalse(ok)
             self.assertIn("sweep.found_names lists names", why)
+        _, ok, why = self.sweep({**fx.sweep_block(), "found_names": ["Firm Q", "Inc."]}, fx.sweep_queries(), key="f3")
+        self.assertFalse(ok)
+        self.assertIn("'Inc.' is only a legal suffix", why)
         block = {**fx.sweep_block(), "competitors": [{"name": ["Firm Q"], "row": ""}]}
         _, ok, why = self.sweep(block, fx.sweep_queries(), key="c1")
         self.assertFalse(ok)
