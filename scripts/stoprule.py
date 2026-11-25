@@ -18,7 +18,7 @@ import json
 import re
 
 import jobs
-from common import append_jsonl, is_deliverable, log_event, now_iso, plan_params, read_jsonl, run_dir
+from common import append_jsonl, is_deliverable, log_event, now_iso, plan_params, prior_jobs, read_jsonl, run_dir
 from usage import cut_by_limit
 
 REL_RANK = {r: i for i, r in enumerate("FEDCBA")}  # A is best
@@ -63,6 +63,13 @@ def moved(old, new, served=()):
                for i in set(old["unmet"]) | set(served))
 
 
+def live_specs(run):
+    """Effective specs of this run's jobs (a template instance's items live in its template), without a deep carry's
+    prior jobs: their items, gap-finders and searches belong to the source run."""
+    skip = prior_jobs(run)
+    return {j: jobs.effective_spec(run, j) for j in jobs.all_ids(run) if j not in skip}
+
+
 def evaluate(run):
     run = run_dir(run)
     if (run / "stop.json").exists():
@@ -76,7 +83,7 @@ def evaluate(run):
     append_jsonl(run / "stoprule.jsonl", {"ts": now_iso(), "wave": wave, "unmet": unmet,
                                           "scores": {c["item"]: score(c) for c in cov}})
     last = {r["wave"]: r for r in read_jsonl(run / "stoprule.jsonl")}  # the latest evaluation after each wave
-    specs = {j: jobs.effective_spec(run, j) for j in jobs.all_ids(run)}  # a template instance's items live in its template
+    specs = live_specs(run)
     waiting = [j for j in jobs.pending(run) if specs[j]["type"] in jobs.ADMIT_TYPES]
     admitted = {m.group(1) for e in read_jsonl(run / "log.jsonl") if e.get("event") == "admit"
                 for m in [re.match(r"(f\d+): created ", str(e.get("detail") or ""))] if m}  # jobs.py admit's own line
@@ -115,11 +122,12 @@ def evaluate(run):
 def stop(run, fired, wave, unmet, cov, specs, waiting):
     rule, reason = fired
     by_item = {c["item"]: c for c in cov}
+    skip = prior_jobs(run)  # a prior collect job's searches were for the source run's items
     gaps = []
     for item in unmet:
         searches = []
         for j, s in specs.items():
-            if s["type"] in jobs.ADMIT_TYPES and item in (s.get("items") or []):
+            if j not in skip and s["type"] in jobs.ADMIT_TYPES and item in (s.get("items") or []):
                 res = jobs._result(run, j)
                 tried = res.get("searches") if isinstance(res, dict) else None  # agent-written
                 searches += [x for x in tried if isinstance(x, str)] if isinstance(tried, list) else []

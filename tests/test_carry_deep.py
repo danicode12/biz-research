@@ -77,5 +77,30 @@ class CarryDeepTest(unittest.TestCase):
         self.assertEqual(read_jsonl(self.new / "log.jsonl")[-1]["next"], "analysis-campaign 0.2: brief and plan")
 
 
+class PriorReadersTest(unittest.TestCase):  # the T1 "Use" checks on the synthetic run (they always run)
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = finished_run(self.tmp.name)
+        self.new = Path(self.tmp.name) / "dst" / "research" / "2026-11-24-new"
+        run_init.carry(self.new, self.old, deep=True)
+        merge.merge(self.new)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_packs_selector_and_cited_rows(self):
+        import stoprule
+        self.assertEqual(prior.usable(self.new), ["c01-001"])
+        self.assertEqual(prior.public(self.new), [])
+        self.assertEqual(prior.reconcile_rows(self.new), ["c01-001", "c01-002"])
+        self.assertEqual(prior.cited(self.new, ["see [c01-001] and [c09-001]"]), ["c01-001"])
+        self.assertEqual(set(stoprule.live_specs(self.new)), set())
+
+    def test_prior_rows_are_not_load_bearing_until_cited(self):
+        self.assertEqual(jobs.verify_batches(self.new), [])
+        made = jobs.verify_batches(self.new, extra=prior.cited(self.new, ["[c01-001]"]))
+        self.assertEqual(json.loads((self.new / "jobs" / f"{made[0]}.json").read_text())["claims"], ["c01-001"])
+
+
 if __name__ == "__main__":
     unittest.main()

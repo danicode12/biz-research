@@ -13,6 +13,9 @@ PREFIX = "prior:"
 ENGINE_STATE = ("waves.jsonl", "stoprule.jsonl", "coverage.json", "checklist.json", "plan.json",
                 "verification/merge-summary.json")  # the old run's engine state: moved to prior/, never resumed
 MANIFEST = "local/manifest.json"
+PACK_FIELDS = ("id", "item", "claim", "value", "unit", "as_of", "geo", "type", "url", "publisher", "reliability",
+               "verification")
+ROW_ID = re.compile(r"\b(?:calc|[a-z]\d+)-\d+\b")
 
 
 def move_engine_state(new):
@@ -142,3 +145,66 @@ def deepen(new, old, frozen=False):
              "reason": f"carried with --frozen from {old.name}: the ledger is fixed (no collection, no verification stage)"},
             indent=2))
     return {"moved": moved, "prior_rows": len(rows), "prior_jobs": len(job_ids), "kb": kb, "frozen": frozen}
+
+
+def usable(run):
+    """The *all usable rows* pack: every found ledger row merge.py passed (quote_ok True) that resolve.unusable does not
+    rule out, prior rows included. Row IDs in ledger order."""
+    led, memo = load_ledger(run_dir(run)), {}
+    return [rid for rid, r in led.items() if r.get("state") == "found" and r.get("quote_ok") == "True"
+            and not unusable(led, rid, memo=memo)]
+
+
+def public(run):
+    """The *public pack*: the usable rows minus internal rows (a `.invalid` URL) and minus the deep carry's prior rows."""
+    run = run_dir(run)
+    led, prior = load_ledger(run), prior_rows(run)
+    return [rid for rid in usable(run) if rid not in prior and not is_internal(led[rid].get("url"))]
+
+
+def reconcile_rows(run):
+    """The local side of reconcile (blueprint §4): ledger rows that are internal or came in with the deep carry."""
+    run = run_dir(run)
+    prior = prior_rows(run)
+    return [rid for rid, r in load_ledger(run).items() if rid in prior or is_internal(r.get("url"))]
+
+
+def cited(run, texts):
+    """The prior rows the texts cite, in ledger order: they go to `jobs.py verify-batches --ids` as `extra`, so a
+    credited claim never rests on a prior row no verifier checked."""
+    run = run_dir(run)
+    found = {m for t in texts for m in ROW_ID.findall(t)} & prior_rows(run)
+    return [rid for rid in load_ledger(run) if rid in found]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    pk = sub.add_parser("pack", help="print a pack as JSON lines")
+    pk.add_argument("run")
+    pk.add_argument("name", choices=("all", "public"))
+    sub.add_parser("reconcile", help="print the reconcile selector's row IDs").add_argument("run")
+    ci = sub.add_parser("cited", help="print the prior rows these files cite, space-separated (for --ids)")
+    ci.add_argument("run")
+    ci.add_argument("files", nargs="+")
+    a = ap.parse_args(argv)
+    if a.cmd == "pack":
+        led = load_ledger(run_dir(a.run))
+        ids = usable(a.run) if a.name == "all" else public(a.run)
+        for rid in ids:
+            print(json.dumps({k: led[rid].get(k, "") for k in PACK_FIELDS}, ensure_ascii=False))
+    elif a.cmd == "reconcile":
+        print("\n".join(reconcile_rows(a.run)))
+    else:
+        texts = []
+        for f in a.files:
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    texts.append(fh.read())
+            except OSError as e:
+                sys.exit(f"error: {e}")
+        print(" ".join(cited(a.run, texts)))
+
+
+if __name__ == "__main__":
+    main()

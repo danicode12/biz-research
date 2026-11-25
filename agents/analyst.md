@@ -26,8 +26,8 @@ Collection and verification are finished. You produce the analysis the writer tu
 
 ## Analysis update (when the job spec has `"delta"`)
 New evidence arrived after the latest analysis, from collect jobs whose spec `key` names the delta:
-- `delta` is a red-team job (`r..`): the red team (`RUN/analysis/<delta>.redteam.md`) tested your conclusions, and its evidence checks ran as collect jobs whose `key` starts `redteam:` (`grep -l '"redteam:' RUN/jobs/c*.json`).
-- `delta` is an analyze job (`a..`): the gaps that analysis listed ran as collect jobs whose `key` starts `analyst:<delta>:` (`grep -l '"analyst:<delta>:' RUN/jobs/c*.json`).
+- `delta` is a red-team job (`r..`): the red team (`RUN/analysis/<delta>.redteam.md`) tested your conclusions, and its evidence checks ran as collect jobs whose `key` starts `redteam:` (`grep -l '"redteam:' RUN/jobs/c*.json`; in a deep carry, skip the jobs `RUN/local/prior-ids.json` lists under `jobs`).
+- `delta` is an analyze job (`a..`): the gaps that analysis listed ran as collect jobs whose `key` starts `analyst:<delta>:` (`grep -l '"analyst:<delta>:' RUN/jobs/c*.json`; in a deep carry, skip the prior jobs the same way).
 
 Their rows are in `RUN/ledger.csv` (IDs start with those job IDs).
 1. Read the latest earlier analysis (`RUN/analysis/a*.md`, highest number), the red-team report when `delta` is a red-team job, and every usable row from those jobs.

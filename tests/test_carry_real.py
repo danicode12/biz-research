@@ -101,6 +101,73 @@ class CarryDeepM1Test(unittest.TestCase):  # T1
         self.assertFalse((M1 / "local").exists())
 
 
+@unittest.skipUnless(M1.is_dir(), "the archived M1 run is not on this machine")
+class CarryDeepM1UseTest(unittest.TestCase):  # T1 "Use": each test gets its own fresh carry
+    def setUp(self):
+        carried(self, M1)
+        (self.crun / "PLAN.md").write_text(PLAN)
+        run_init.write_checklist(self.crun)
+        merge.merge(self.crun)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def new_row(self):
+        """One new web row on K03 (a copy of a usable prior FACT row under a new collect job), merged."""
+        c = jobs.new_job(self.crun, "collect", {"question": "q", "items": ["K03"]})
+        usable = set(prior.usable(self.crun))
+        src = next(r for r in merge.load_rows(self.crun) if r["id"] in usable and r.get("type") == "FACT")
+        (self.crun / "evidence" / f"{c}.jsonl").write_text(json.dumps({**src, "id": f"{c}-001", "job": c,
+                                                                      "item": "K03"}) + "\n")
+        merge.merge(self.crun)
+        return f"{c}-001"
+
+    def test_the_reconcile_selector_returns_every_prior_row(self):
+        self.assertEqual(len(prior.reconcile_rows(self.crun)), 155)
+        self.new_row()
+        self.assertEqual(len(prior.reconcile_rows(self.crun)), 155)  # a new web row is not local
+
+    def test_the_all_usable_pack_has_the_prior_rows_and_the_public_pack_does_not(self):
+        everything, public = prior.usable(self.crun), prior.public(self.crun)
+        self.assertEqual((len(everything), public), (137, []))
+        self.assertTrue(set(everything) <= set(prior_ids(self.crun)["rows"]))
+        rid = self.new_row()
+        self.assertEqual(prior.public(self.crun), [rid])
+        self.assertEqual(len(prior.usable(self.crun)), 138)
+
+    def test_stop_rule_gap_searches_skip_prior_collect_specs(self):
+        c = jobs.new_job(self.crun, "collect", {"question": "q", "items": ["K03"]})
+        (self.crun / "jobs" / f"{c}.result.json").write_text(json.dumps({"status": "complete", "searches": ["new query"]}))
+        specs = stoprule.live_specs(self.crun)
+        self.assertFalse({"c01", "c05"} & set(specs))  # prior c01 and c05 served K03 with 11 searches
+        out = stoprule.stop(self.crun, ("c", "cap"), 0, ["K03"], stoprule.mandatory(self.crun), specs, [])
+        self.assertEqual(out["gaps"][0]["searches"], ["new query"])
+
+    def test_prior_rows_are_verified_only_when_cited(self):
+        self.assertEqual(jobs.verify_batches(self.crun), [])  # no prior calc row or prior check makes a prior row load-bearing
+        unverified = next(i for i in prior_ids(self.crun)["rows"] if self.led[i]["type"] == "FACT"
+                          and self.led[i]["quote_ok"] == "True" and self.led[i]["verification"] == "unverified")
+        card = self.crun / "card.md"
+        card.write_text(f"The consensus rests on [{unverified}] and a new row [c99-001].")
+        self.assertEqual(prior.cited(self.crun, [card.read_text()]), [unverified])
+        made = jobs.verify_batches(self.crun, extra=prior.cited(self.crun, [card.read_text()]))
+        self.assertEqual([json.loads((self.crun / "jobs" / f"{v}.json").read_text())["claims"] for v in made], [[unverified]])
+
+    def test_a_new_number_on_a_prior_calc_row_makes_its_inputs_load_bearing(self):
+        seen = jobs.verify_history(self.crun)[0]
+        ok = lambda x: (self.led.get(x, {}).get("type") == "FACT" and self.led[x]["quote_ok"] == "True"  # noqa: E731
+                        and x not in seen)
+        calc = next(i for i, r in self.led.items() if r["job"] == "calc" and any(ok(x) for x in r["inputs"].split(",")))
+        with (self.crun / "evidence" / "calc.jsonl").open("a") as f:
+            f.write(json.dumps({"id": "calc-900", "job": "calc", "item": "", "claim": "new number", "type": "INFERENCE",
+                                "state": "found", "value": 1, "inputs": [calc], "method": "expr"}) + "\n")
+        merge.merge(self.crun)
+        claims = {c for v in jobs.verify_batches(self.crun)
+                  for c in json.loads((self.crun / "jobs" / f"{v}.json").read_text())["claims"]}
+        wanted = {x for x in self.led[calc]["inputs"].split(",") if ok(x)}
+        self.assertTrue(wanted and wanted <= claims)
+
+
 @unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
 class CarryFrozenM2Test(unittest.TestCase):  # T2
     @classmethod

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, append_jsonl, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
-                    ROLE_BY_TYPE, flags, model_map, prior_jobs, resolve_model, run_dir, run_mutex, set_active, sha256_text,
+                    ROLE_BY_TYPE, flags, model_map, prior_jobs, prior_rows, resolve_model, run_dir, run_mutex, set_active, sha256_text,
                     upgraded, write_atomic)
 from merge import SEVERITY
 
@@ -525,14 +525,27 @@ def built_on(run, led):
     """Evidence rows numbers stand on, wherever their item: every input of an INFERENCE row (calc or estimate; an
     INFERENCE input is itself walked, as it is a ledger row too) and every analysis/model.json input. Plus every row
     of a red-team check, analyst-gap, fix or campaign gap job (key "redteam:...", "analyst:...", "fix:..." or "gap:..."),
-    which the analysis or the memo asked for."""
-    ids = [i for r in led.values() if r.get("type") == "INFERENCE" for i in (r.get("inputs") or "").split(",") if i]
+    which the analysis or the memo asked for. In a deep carry, prior calc rows and prior check jobs are no roots: a
+    prior row is load-bearing only when a new number stands on it or the conductor passes it as `extra`."""
+    prows, pjobs = prior_rows(run), prior_jobs(run)  # a deep carry's own numbers and checks are not this run's
+    ids = [i for rid, r in led.items() if r.get("type") == "INFERENCE" and rid not in prows
+           for i in (r.get("inputs") or "").split(",") if i]
+    if prows:  # a new number built on a prior calc row stands on that row's inputs too
+        k, have = 0, set(ids)
+        while k < len(ids):
+            r = led.get(ids[k]) or {}
+            if ids[k] in prows and r.get("type") == "INFERENCE":
+                more = [i for i in (r.get("inputs") or "").split(",") if i and i not in have]
+                ids += more
+                have |= set(more)
+            k += 1
     try:
         model = json.loads((run / "analysis" / "model.json").read_text(encoding="utf-8"))
         ids += [x["id"] for x in model.get("inputs") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)]
     except (OSError, ValueError, AttributeError):
         pass
-    checks = {j for j in all_ids(run) if str(_spec(run, j).get("key") or "").startswith(("redteam:", "analyst:", "fix:", "gap:"))}
+    checks = {j for j in all_ids(run) if j not in pjobs
+              and str(_spec(run, j).get("key") or "").startswith(("redteam:", "analyst:", "fix:", "gap:"))}
     ids += [rid for rid, r in led.items() if r.get("job") in checks]
     return [i for i in dict.fromkeys(ids) if (led.get(i) or {}).get("type") != "INFERENCE"
             and (led.get(i) or {}).get("state", "found") == "found"]  # a lookup that found nothing has no claim
