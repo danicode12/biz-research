@@ -10,7 +10,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
+from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, append_jsonl, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
                     ROLE_BY_TYPE, flags, model_map, prior_jobs, resolve_model, run_dir, run_mutex, set_active, sha256_text,
                     upgraded, write_atomic)
 from merge import SEVERITY
@@ -38,6 +38,9 @@ PROPOSAL_FIELDS = ("key", "question", "mode", "scope", "exclude", "langs", "hint
                    "quantity", "unit", "framing", "base")  # agent-written: never role, model, template, pilot or not_before
 VERDICTS = SEVERITY + ["unverified"]
 GRADE_KINDS = ("writing", "evidence", "analysis", "unfixable")
+FIRECRAWL_TYPES = ("collect", "estimate", "redteam", "verify")  # the web-tool roles
+FIRECRAWL_OFF_HINT = ("Firecrawl is off for this run: never call firecrawl_search or firecrawl_scrape and skip the "
+                      "firecrawl rungs (WebSearch, WebFetch and fetch.py only). A row whose route is firecrawl is dropped.")
 SEVERITIES = ("critical", "minor")
 
 
@@ -109,6 +112,45 @@ def job_role(jtype, spec):
     return spec["role"] if isinstance(spec.get("role"), str) and spec["role"] else ROLE_BY_TYPE.get(jtype)
 
 
+def firecrawl_off(run, jtype, spec):
+    """The spec with Firecrawl budgets 0 and FIRECRAWL_OFF_HINT in its hints. A template instance starts from its
+    template's budget and hints, since the instance's own fields replace the template's."""
+    tpl = (template(run, spec["template"]) or {}) if spec.get("template") else {}
+    budget = spec.get("budget") if isinstance(spec.get("budget"), dict) else tpl.get("budget")
+    budget = budget if isinstance(budget, dict) else DEFAULT_BUDGET.get(jtype, {})
+    hints = spec.get("hints") if isinstance(spec.get("hints"), list) else tpl.get("hints")
+    hints = [h for h in hints if isinstance(h, str)] if isinstance(hints, list) else []
+    return {**spec, "budget": {**budget, "firecrawl_searches": 0, "firecrawl_scrapes": 0},
+            "hints": hints + ([] if FIRECRAWL_OFF_HINT in hints else [FIRECRAWL_OFF_HINT])}
+
+
+def drop_firecrawl_rows(run, jid):
+    """With Firecrawl off, move the rows of evidence/<jid>.jsonl whose route is firecrawl (or firecrawl-stealth) to
+    verification/<jid>.firecrawl-dropped.jsonl and log them; every other line is kept as it is. Returns their IDs."""
+    shard = run_dir(run) / "evidence" / f"{jid}.jsonl"
+    if flags(run)["firecrawl"] != "off" or not shard.exists():
+        return []
+    keep, dropped = [], []
+    for line in shard.read_text(encoding="utf-8").split("\n"):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            keep.append(line)
+            continue
+        if isinstance(r, dict) and str(r.get("route") or "").lower().startswith("firecrawl"):
+            dropped.append(r)
+        else:
+            keep.append(line)
+    if dropped:
+        write_atomic(shard, "".join(f"{line}\n" for line in keep))
+        for r in dropped:
+            append_jsonl(run_dir(run) / "verification" / f"{jid}.firecrawl-dropped.jsonl", r)
+        log_event(run, "firecrawl", f"{jid}: Firecrawl is off for this run: dropped {' '.join(str(r.get('id')) for r in dropped)}")
+    return [r.get("id") for r in dropped]
+
+
 def job_with_key(run, key):
     """The job of this run (never a deep carry's prior job) whose spec has `key`, or None."""
     if not (isinstance(key, str) and key):
@@ -137,6 +179,8 @@ def new_job(run, jtype, spec):
     fl = flags(run)
     if jtype != "datapull" and model_map(fl) is not None:  # P2: every agent job carries an exact model ID
         spec = {**spec, "model": resolve_model(fl, job_role(jtype, spec), spec.get("model"))}
+    if fl["firecrawl"] == "off" and jtype in FIRECRAWL_TYPES:  # P3: budget 0 and the hint on every web-tool job
+        spec = firecrawl_off(run, jtype, spec)
     letter = LETTERS[jtype]
     while True:
         n = max((int(p.stem[1:]) for p in d.glob(f"{letter}*.json") if re.fullmatch(rf"{letter}\d+", p.stem)), default=0) + 1
@@ -318,6 +362,7 @@ def validate(run, jid, count=True):
     if rp.stat().st_mtime_ns < (d / f"{jid}.json").stat().st_mtime_ns:  # written for an older spec
         rp.replace(d / f"{jid}.result.stale.json")
         return False, "no result yet"
+    drop_firecrawl_rows(run, jid)  # P3: only Firecrawl rows go; the job is judged on the rest
     reason = check_result(run, jid)
     h = spec_hash(run, jid)
     if not reason:
