@@ -59,6 +59,26 @@ class PrecheckTest(unittest.TestCase):
         n = next(i for i, p in enumerate(paras, 1) if "Grow drywood" in p)
         self.assertEqual(tags, {n: ["d1"]})
 
+    def test_normalize_keeps_non_citation_bracket_text(self):  # harness review C1
+        text, _ = precheck.normalize("Margins hold [c09-023, vendor-grade] for now.\n")
+        self.assertEqual(text, "Margins hold (vendor-grade) for now.\n")
+        text, _ = precheck.normalize("The range is [range 3%, see note and later.\n\n- one [c01-001]\n- two\n- three\n")
+        self.assertIn("[range 3%, see note and later.", text)  # an unbalanced [ stays literal
+        self.assertIn("- one\n- two\n- three", text)  # the list items survive
+        text, _ = precheck.normalize("Cost rose [see note] a lot.\n")
+        self.assertEqual(text, "Cost rose [see note] a lot.\n")  # any other bracket keeps its text
+        text, _ = precheck.normalize("Grew 12% [c02-003, calc-001; r01-008] and 3 [J] [run:verified_supported].\n")
+        self.assertEqual(text, "Grew 12% and 3.\n")  # a pure citation bracket is dropped as before
+        text, tags = precheck.normalize("Grow first [delta:d1] now.\n")
+        self.assertEqual((text, tags), ("Grow first now.\n", {1: ["d1"]}))
+
+    def test_normalize_refuses_an_unexpected_deletion(self):
+        # a synthetic stage that drops a word without recording it as a known artefact
+        silent = lambda unit, removed=None: unit.replace("vendor-grade", "")  # noqa: E731
+        with mock.patch.object(precheck, "_clean", silent):
+            with self.assertRaisesRegex(ValueError, "grade, vendor"):
+                precheck.normalize("Margins hold vendor-grade for now.\n")
+
     def test_labels_are_a_seeded_permutation(self):
         self.assertEqual(precheck.labels(7), precheck.labels(7))
         self.assertEqual(sorted(precheck.labels(7).values()), ["A", "B", "C"])
