@@ -601,13 +601,94 @@ def check_predict(run, job, res):
     return ""
 
 
+ANALYSIS_FILE = re.compile(r"^analysis/a\d+\.md$")
+LIST_MARK = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+BLOCKED = '{"status": "blocked", "routes": ["<input>: <missing | refused: the reason shown>"]}'
+
+
+def redteam_target(run, job):
+    """The analysis a depth red team attacks: the analysis/a<n>.md its spec's inputs name, else the run's latest."""
+    named = [i for i in job.get("inputs") or [] if isinstance(i, str) and ANALYSIS_FILE.match(i)]
+    if named:
+        return named[-1]
+    files = sorted((run_dir(run) / "analysis").glob("a*.md"), key=lambda p: (len(p.stem), p.stem))
+    files = [f for f in files if ANALYSIS_FILE.match(f"analysis/{f.name}")]
+    return f"analysis/{files[-1].name}" if files else None
+
+
+def _same_file(got, want):
+    """A `read` entry names an input: as the spec names it, as RUN/<input>, or as a path ending in /<input>."""
+    g = got.strip().replace("\\", "/")
+    return g == want or g.endswith("/" + want)
+
+
+def _norm(text):
+    """Text as compared with a `used` quote: no brackets, no markdown emphasis, plain quotes and dashes, one space."""
+    t = re.sub(r"\[[^\]]*\]", " ", str(text))
+    t = t.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-",
+                                   "\u2014": "-", "\u00a0": " ", "*": " ", "`": " "}))
+    t = re.sub(r"(?<!\w)_|_(?!\w)", " ", t)
+    t = re.sub(r"\s+", " ", t)
+    return re.sub(r"\s+([,.;:!?)])", r"\1", t).strip().lower()
+
+
+def citing_units(text, rid):
+    """The paragraphs, list items, table rows and headings of a markdown text that cite row rid, each joined into one
+    line: where the sentence citing the row lives."""
+    units, cur = [], []
+    for line in str(text).splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "|")) or LIST_MARK.match(s):
+            if cur:
+                units.append(" ".join(cur))
+            cur = []
+            if s.startswith(("#", "|")):
+                units.append(s)
+                continue
+        if s:
+            cur.append(s)
+    if cur:
+        units.append(" ".join(cur))
+    return [u for u in units if rid.lower() in dio.cited_in_text(u)]
+
+
+def used_matches(text, rid, used):
+    """True when `used` is the analysis's sentence citing row rid: found, after _norm, in a unit that cites it, and
+    at least three words long (or that whole unit), so a fragment such as a bare number never matches."""
+    if not isinstance(used, str):
+        return False
+    u = LIST_MARK.sub("", _norm(used)).strip(" \"'.,;:")
+    if not u:
+        return False
+    for unit in citing_units(text, rid):
+        n = LIST_MARK.sub("", _norm(unit))
+        if u in n and (len(u.split()) >= 3 or u == n.strip(" \"'.,;:")):
+            return True
+    return False
+
+
 def check_depth_redteam(run, job, res):
-    """R2 red team: the premortem report plus its three step-3 lines and its MAJORs, as data."""
+    """R2 red team: the premortem report plus its three step-3 lines and its MAJORs, as data. Fails closed (D9
+    red-team diagnosis): a complete result must have read every input, the analysis it attacks first, and must show
+    it: a measured entry for every row ID the analysis cites, each quoting the analysis's citing sentence in `used`."""
     jid = job["id"]
     outs = res.get("outputs") if isinstance(res.get("outputs"), list) else []
     if f"analysis/{jid}.redteam.md" not in outs:
         return f"outputs must list analysis/{jid}.redteam.md"
     f = dio.load_dict(dio.ddir(run) / "redteam" / f"{jid}.json")
+    target = redteam_target(run, job)
+    if not target:
+        return f"there is no analysis/a<n>.md to attack: a red team without its analysis ends blocked: {BLOCKED}"
+    if not (run / target).is_file():
+        return f"{target} does not exist: a red team without its analysis ends blocked, never complete: {BLOCKED}"
+    need = list(dict.fromkeys([i for i in job.get("inputs") or [] if isinstance(i, str)] + [target]))
+    read = f.get("read")
+    if not (isinstance(read, list) and all(isinstance(r, str) for r in read)):
+        return (f'depth/redteam/{jid}.json needs "read": [every input you read in full: {", ".join(need)}]. An input '
+                f"that is missing or whose read was refused ends the job blocked, never complete: {BLOCKED}")
+    if missing := [i for i in need if not any(_same_file(r, i) for r in read)]:
+        return (f'"read" must list every input you read in full: missing {", ".join(missing)}. An input that is '
+                f"missing or whose read was refused ends the job blocked, never complete: {BLOCKED}")
     h = f.get("headline")
     if not (isinstance(h, dict) and dio.filled(h.get("line")) and dio.num(h.get("probability"))
             and 0 <= h["probability"] <= 100):
@@ -619,11 +700,23 @@ def check_depth_redteam(run, job, res):
     if not (isinstance(f.get("measured"), list) and all(
             isinstance(m, dict) and _id(m.get("cited")) and MEASURED.match(str(m.get("line") or ""))
             and isinstance(m.get("mismatch"), bool) for m in f["measured"])):
-        return "measured lists each cited study: cited, line 'measured: role / task / population / model / n', mismatch"
+        return ("measured lists each cited study: cited, line 'measured: role / task / population / model / n', "
+                "used, mismatch")
     if not (isinstance(f.get("majors"), list) and all(
             isinstance(m, dict) and _id(m.get("target")) and dio.filled(m.get("claim"))
             and _ids(m.get("rows")) for m in f["majors"])):
         return "majors lists each finding against a card or delta: target, claim, rows (row IDs)"
+    text = (run / target).read_text(encoding="utf-8", errors="replace")
+    cited = sorted(dio.cited_in_text(text))
+    by = {}
+    for m in f["measured"]:
+        by.setdefault(m["cited"].strip().lower(), []).append(m)
+    if missing := [r for r in cited if r not in by]:
+        return (f"measured needs an entry for every row ID {target} cites: missing {', '.join(missing[:10])}"
+                f"{' and more' if len(missing) > 10 else ''}")
+    if bad := [r for r in cited if not any(used_matches(text, r, m.get("used")) for m in by[r])]:
+        return (f'each measured entry copies into "used", verbatim, the sentence of {target} that cites its row: '
+                f"no entry quotes it for {', '.join(bad[:10])}{' and more' if len(bad) > 10 else ''}")
     return ""
 
 

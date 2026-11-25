@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import depth
+import depth_cards
 import depth_fixture as fx
 import depth_gate
 import depth_io as dio
@@ -106,12 +107,19 @@ class Stubs:
                                                **({"rulings": [fx.ruling("d1")]} if fm == "M3" else {})}}
 
     def depth_redteam(self, jid, spec):
+        """As the section asks: read every input, then one measured entry per row the analysis cites, quoting the
+        paragraph that cites it."""
+        target = depth_cards.redteam_target(self.run, spec)
+        text = (self.run / target).read_text()
+        measured = [{"cited": r, "line": "measured: survey / treatments / metro firms / none / 40",
+                     "used": depth_cards.citing_units(text, r)[0], "mismatch": False}
+                    for r in sorted(dio.cited_in_text(text))]
         return {f"analysis/{jid}.redteam.md": "# Red team\nPremortem.",
                 f"depth/redteam/{jid}.json": {
+                    "read": list(spec["inputs"]),
                     "headline": {"probability": 55, "line": "55% that the lead option meets the win condition"},
                     "power": [{"line": "two school contracts can separate go from no-go", "separates": True}],
-                    "measured": [{"cited": "c02-003", "line": "measured: survey / treatments / metro firms / none / 40",
-                                  "mismatch": False}], "majors": []}}
+                    "measured": measured, "majors": []}}
 
     def predict(self, jid, spec):
         return {f"depth/predict/{jid}.json": {"question": spec["question"], "answer": "commercial work, by size"}}
@@ -217,10 +225,12 @@ class DepthDryRunTest(unittest.TestCase):
         premise = depth_gate.deltas(self.run)[0]["premise_rows"][0]  # the verified screen row d1 stands on
         fx.write(self.run, "deliverables/memo.md", MEMO.replace("[c02-003]", f"[c02-003, {premise}]"))
         self.assertEqual(depth_memo.memo_problems(self.run, self.run / "deliverables" / "memo.md"), [])
+        replay = [{"cited": m["cited"], "ok": True} for f in sorted((self.run / "depth" / "redteam").glob("*.json"))
+                  for m in dio.load_dict(f).get("measured") or []]  # the grader replays every measured line
         _, ok, why = fx.finish(self.run, "grade", {"deliverable": "deliverables/memo.md", "key": "grade:1"},
                                lambda j: {f"verification/{j}.grade.json": {
                                    "pass": True, "resolve_clean": True, "items": [{"id": "K03", "pass": True}],
-                                   "failures": [], "judgments": [], "depth": {"measured": [{"cited": "c02-003", "ok": True}]}}})
+                                   "failures": [], "judgments": [], "depth": {"measured": replay}}})
         self.assertTrue(ok, why)
 
     def test_a_trial_whose_retry_fails_is_void(self):  # T13 (fails on v3, which shipped a baseline memo)
