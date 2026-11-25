@@ -135,6 +135,7 @@ Then `status.py log RUN stage "lessons saved" --next "done"`.
 
 ## Deep and Campaign tiers
 After §0–2 (the plan names the tier, and its Engine line gives the wave cap and usage per job), follow `references/engine.md` instead of §3, then §4–5. An analysis campaign (re-planning from a finished run's ledger plus new internal documents) starts at references/analysis-campaign.md §0; a run is one when its `plan.json` has `carry` set (a `**Carry:** <run>` line in PLAN.md outside a comment). Follow references/analysis-campaign.md instead of engine.md §2–4 (engine.md §1 steps 1, 2 and 7, §5 and §6 still apply). Deep runs waves of collection with a pilot for every fan-out of 5 or more jobs, a gap-finder between waves, verification of every load-bearing claim with an origin lens and adjudication, estimate ensembles, an analyst (and xlsx model), a clean-context red team, then the writer and the grader. Campaign adds a stratified sample audit and three adjudicators on contested claims.
+A run whose PLAN.md has `**Depth:** v1` also runs the depth stage between the analysis and the red team: `references/engine.md` §4.1b, with its own preflight at §1 step 1 and the depth modes in `references/depth-modes.md`.
 
 ## References
 - `references/evidence.md`: every file contract and field.
