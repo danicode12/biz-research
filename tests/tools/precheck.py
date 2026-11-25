@@ -10,6 +10,7 @@
 The gate fails closed: a malformed label, key, judge file or hits.json refuses (pass false, the reason in checks).
 """
 import argparse
+import collections
 import hashlib
 import json
 import random
@@ -21,8 +22,11 @@ STRIP_SECTIONS = ("method", "what changed since the last version")
 ARTEFACTS = ("found nothing beyond the expert default", "depth stage not consumed",
              "supersession and program status not swept", "the consensus card leads")
 TAG = re.compile(r"\[delta:([a-z0-9]+)\]")
-LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")  # a Markdown link keeps its text, loses its URL
-BRACKETS = re.compile(r"\s*\[[^\]]*\]")
+LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")  # a Markdown link keeps its text, loses its URL
+BRACKETS = re.compile(r"[ \t]*\[([^\[\]\n]*)\]")  # one balanced bracket on one line; an unbalanced [ stays literal
+# a process token inside a bracket: a ledger ID (c01-003, calc-001, r01-008, d01-001), the [J] judgment mark, [run:<key>]
+CITATION = re.compile(r"(?:[a-z]+\d*-\d+|J|run:\w+|delta:\w+)")
+WORD = re.compile(r"\w+")
 SENTENCE = re.compile(r"((?<=[.!?])\s+)")
 BLOCK_START = re.compile(r"[ \t]*(?:#{1,6} |[-*+] |\d+[.)] )")  # a heading or a list item starts its own line
 HEADING = re.compile(r"[ \t]*#{1,6} ")
@@ -62,14 +66,42 @@ def _lines(para):
     return units
 
 
-def _clean(unit):
-    """One unit without the artefact sentences; whitespace between the kept sentences is the original."""
+def _clean(unit, removed=None):
+    """One unit without the artefact sentences; whitespace between the kept sentences is the original. The text of
+    each dropped sentence is appended to `removed`."""
+    removed = [] if removed is None else removed
     if RUN_LINE.fullmatch(unit) or HEADING.match(unit):
-        return "" if RUN_LINE.fullmatch(unit) else unit
+        if RUN_LINE.fullmatch(unit):
+            removed.append(unit)
+            return ""
+        return unit
     parts = SENTENCE.split(unit)
-    kept = [(parts[i], parts[i + 1] if i + 1 < len(parts) else "") for i in range(0, len(parts), 2)
-            if not any(a in parts[i].lower() for a in ARTEFACTS)]
+    kept = []
+    for i in range(0, len(parts), 2):
+        if any(a in parts[i].lower() for a in ARTEFACTS):
+            removed.append(parts[i])
+        else:
+            kept.append((parts[i], parts[i + 1] if i + 1 < len(parts) else ""))
     return "".join(s + sep for s, sep in kept).rstrip()
+
+
+def _bracket(m, removed):
+    """A bracket of only process tokens (ledger IDs, [J], [run:..]) goes, with the space before it. A mixed bracket
+    drops its citation parts and keeps the rest as plain text in parentheses; any other bracket keeps its text."""
+    parts = [p.strip() for p in re.split(r"[,;]", m.group(1)) if p.strip()]
+    cites = [p for p in parts if CITATION.fullmatch(p)]
+    rest = [p for p in parts if not CITATION.fullmatch(p)]
+    if not rest:
+        removed.append(m.group(1))
+        return ""
+    if not cites:
+        return m.group(0)
+    removed.extend(cites)
+    return f" ({', '.join(rest)})"
+
+
+def _words(texts):
+    return collections.Counter(w.lower() for t in texts for w in WORD.findall(t))
 
 
 def normalize(text):
@@ -78,22 +110,33 @@ def normalize(text):
     list items keep their own lines. Paragraphs are numbered from 1 in the output."""
     # the run line names the arm folder: drop it before the units are grouped, since _lines merges a prose line
     # (the depth opening line under it, with no blank line between) into the run line's unit
+    original, removed = text, []  # `removed` collects the text of every known artefact, for the deletion guard
     text = "\n".join(line for line in text.split("\n") if not RUN_LINE.fullmatch(line))
-    text = ARM_PATH.sub("", text)  # the run folder name is neutral, but its project folder names the arm
+    removed += [line for line in original.split("\n") if RUN_LINE.fullmatch(line)]
+    text = ARM_PATH.sub(lambda m: removed.append(m.group(0)) or "", text)  # the run folder name is neutral, but its
+    # project folder names the arm
     blocks = re.split(r"(?m)^(?=## )", text)
-    kept = [b for b in blocks
-            if not (b.startswith("## ") and b[3:].split("\n", 1)[0].strip().lower().startswith(STRIP_SECTIONS))]
+    is_stripped = lambda b: b.startswith("## ") and b[3:].split("\n", 1)[0].strip().lower().startswith(STRIP_SECTIONS)  # noqa: E731
+    removed += [b for b in blocks if is_stripped(b)]
+    kept = [b for b in blocks if not is_stripped(b)]
     out, tags = [], {}
     for para in re.split(r"\n\s*\n", "".join(kept)):
         deltas = TAG.findall(para)
-        units = [_clean(u) for u in _lines(BRACKETS.sub("", LINK.sub(r"\1", para)))]
+        removed.extend(m.group(0) for m in TAG.finditer(para))
+        removed.extend(m.group(2) for m in LINK.finditer(para))
+        para = BRACKETS.sub(lambda m: _bracket(m, removed), LINK.sub(r"\1", para))
+        units = [_clean(u, removed) for u in _lines(para)]
         clean = "\n".join(u for u in units if u.strip()).strip()
         if not clean:
             continue
         out.append(clean)
         if deltas:
             tags[len(out)] = deltas
-    return "\n\n".join(out) + "\n", tags
+    result = "\n\n".join(out) + "\n"
+    lost = _words([original]) - _words([result]) - _words(removed)
+    if lost:  # the check's rule: the normalizer never changes a claim, number, hedge or argument
+        raise ValueError("normalize refuses: unexpected deletion of: " + ", ".join(sorted(lost.elements())))
+    return result, tags
 
 
 def labels(seed, arms=("A", "B", "C")):
