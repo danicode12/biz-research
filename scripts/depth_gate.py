@@ -2,6 +2,8 @@
 gate, the swap, the per-origin hits, the quorums, and whether the stage was consumed. Pure functions of the files on
 disk: depth.py status writes them, so two calls in a row write the same bytes."""
 import depth_io as dio
+import depth_rank
+import jobs
 from common import run_dir
 
 ANSWER_KEYS = ("analyze:redteam", "analyze:redteam:retry:1", "analyze:redteam:retry:2")
@@ -59,10 +61,25 @@ def merged_answers(run, keys=None):
     return out
 
 
-def rejected(answers, fid, led):
+def rejected(answers, fid, led, own=()):
+    """The flag was rejected with a row: status rejected, rows a list of row IDs, and at least one of them usable and
+    not among the flag's own rows (a MAJOR is not rejected by citing its own evidence back)."""
     a = answers.get(fid)
-    return (isinstance(a, dict) and a.get("status") == "rejected"
-            and any(dio.usable(led, r) for r in a.get("rows") or []))
+    if not (isinstance(a, dict) and a.get("status") == "rejected"):
+        return False
+    rows = a.get("rows")
+    if not (isinstance(rows, list) and all(isinstance(r, str) for r in rows)):
+        return False
+    return any(dio.usable(led, r) and r not in own for r in rows)
+
+
+def standing(m, led, answers):
+    """A MAJOR that counts against its target: backed by a usable row and not rejected with another row."""
+    return any(dio.usable(led, x) for x in m["rows"]) and not rejected(answers, m["id"], led, m["rows"])
+
+
+def _unit(u):
+    return " ".join(str(u or "").lower().split())
 
 
 def _flag(fid, origin, kind, text, target=None, rows=()):
@@ -107,7 +124,13 @@ def build_flags(run, keys=None):
         for c in rec.get("caps") or []:
             for rid in sorted(set(c.get("applies_to") or []) & used):
                 v = dio.value(led, rid)
-                if v is not None and v > c["cap"]:
+                have, want = (led.get(rid) or {}).get("unit"), c.get("unit")
+                if v is not None and _unit(have) != _unit(want):
+                    flags.append(_flag(f"reconcile:cap:{c['id']}:{rid}", "reconcile", "cap-unit",
+                                       f"{rid} ({v} {have or 'no unit'}) and cap {c['id']} ({c['cap']} "
+                                       f"{want or 'no unit'}) are in different units: compare them through a calc row "
+                                       f"(bridge {c.get('bridge')}) before calling it a breach", rid, [rid, c.get("row")]))
+                elif v is not None and v > c["cap"]:
                     flags.append(_flag(f"reconcile:cap:{c['id']}:{rid}", "reconcile", "above-cap",
                                        f"{rid} ({v}) is above cap {c['id']} ({c['cap']}); bridge {c.get('bridge')}",
                                        rid, [rid, c.get("row")]))
@@ -146,8 +169,10 @@ def predict_matches(run, keys=None):
 
 
 def gate(run, answers=None, keys=None):
-    """The credited-departure gate (R1.12), per delta: conditions (a)-(f) and whether all hold. answers: the flag
-    answers to apply (default: every complete analyze:redteam job's)."""
+    """The credited-departure gate (R1.12), per delta: conditions (a)-(f) and whether all hold. (e): every premise row
+    is a usable, verified evidence row (never a calc row). (f): no row-backed MAJOR on the delta or on its card stands
+    unrejected (M3's own `major` ruling does not deny credit by itself). answers: the flag answers to apply (default:
+    every complete analyze:redteam job's)."""
     run = run_dir(run)
     keys = dio.keyed(run) if keys is None else keys
     led = dio.ledger(run)
@@ -164,27 +189,46 @@ def gate(run, answers=None, keys=None):
         samples = [keys.get(f"depth:predict:{did}:{n}") for n in (1, 2, 3)]
         done = [s for s in samples if s and dio.job_state(run, s) == "complete"]
         prem = [x for x in d.get("premise_rows") or [] if isinstance(x, str)]
+        mine = {x for x in (did, d.get("card")) if isinstance(x, str)}  # a MAJOR on the delta or on its card
         cond = {
             "a": dio.credit_origin(d.get("origin")),
             "b": r.get("absent") is True,
             "c": r.get("material") is True and (e.get("kind") in ("flip", "bar") or (
                 e.get("kind") == "number" and dio.num(e.get("change")) and abs(e["change"]) > mat)),
             "d": len(done) == 3 and all(pm.get((did, s)) is False for s in done),
-            "e": bool(prem) and all(dio.verified(led, x) for x in prem),
-            "f": r.get("major") is False and not any(
-                m["target"] == did and any(dio.usable(led, x) for x in m["rows"]) and not rejected(answers, m["id"], led)
-                for m in mj),
+            "e": bool(prem) and all(dio.usable(led, x) and dio.verified(led, x) and led[x].get("type") != "INFERENCE"
+                                    for x in prem),
+            "f": not any(m["target"] in mine and standing(m, led, answers) for m in mj),
         }
         out.append({"id": did, "origin": d.get("origin"), "card": d.get("card"), "conditions": cond,
                     "credited": all(cond.values())})
     return out
 
 
+def sweep2_failure(run, cid, led, keys=None):
+    """'sweep2:<job>' when the card's complete second sweep leaves it failing B2 on rows: more than N funded direct
+    competitors, each named on a usable row, across its two sweeps (screen b and sweep2); else None. It counts for a
+    promoted card too, whose second sweep runs after the selection."""
+    keys = dio.keyed(run) if keys is None else keys
+    j = keys.get(f"sweep2:{cid}")
+    if not j or dio.job_state(run, j) != "complete":
+        return None
+    names = set()
+    for k in (f"screen:{cid}:b", f"sweep2:{cid}"):
+        jj = keys.get(k)
+        sw = (jobs._result(run_dir(run), jj) or {}).get("sweep") if jj and dio.job_state(run, jj) == "complete" else None
+        for c in (sw.get("competitors") if isinstance(sw, dict) else None) or []:
+            if isinstance(c, dict) and dio.usable(led, c.get("row")) and depth_rank.name_key(c.get("name")):
+                names.add(depth_rank.name_key(c["name"]))
+    return f"sweep2:{j}" if len(names) > depth_rank.frozen_n_x(run)[0] else None
+
+
 def swap(run, keys=None):
     """depth/swap.json (R2 swap rule), at most one swap: the top card fails on a row-backed MAJOR (M4, M6 or the red
-    team) that analyze:redteam did not reject with a row, or the re-deriver recommends the slot card unrejected. Then
-    the slot card leads; if it failed too, the next card in the order is promoted; if none remains, the consensus card
-    leads and the memo says so."""
+    team) that analyze:redteam did not reject with a row, or on its second sweep; or the re-deriver recommends the slot
+    card unrejected. Then the slot card leads. If the slot card failed too and so did the top card, the next card in the
+    order is promoted (its second sweep counts); if none remains, the consensus card leads and the memo says so. A
+    failed slot card with a sound top card leaves the top card leading."""
     run = run_dir(run)
     keys = dio.keyed(run) if keys is None else keys
     sel = dio.load_dict(dio.ddir(run) / "selection.json")
@@ -196,10 +240,13 @@ def swap(run, keys=None):
     top, slot = sel.get("top"), sel.get("slot")
 
     def failures(cid):
-        return [m["id"] for m in mj if m["target"] == cid and m["origin"] in ("referee:M4", "referee:M6", "redteam")
-                and any(dio.usable(led, x) for x in m["rows"]) and not rejected(answers, m["id"], led)]
+        out = [m["id"] for m in mj if m["target"] == cid and m["origin"] in ("referee:M4", "referee:M6", "redteam")
+               and standing(m, led, answers)]
+        sw = sweep2_failure(run, cid, led, keys)
+        return out + [sw] if sw else out
 
-    why = failures(top) if top else []
+    top_failed = failures(top) if top else []
+    why = list(top_failed)
     j = keys.get("depth:rederive")
     if slot and j and dio.job_state(run, j) == "complete":
         p1 = dio.load_dict(dio.ddir(run) / "rederive" / f"{j}.phase1.json")
@@ -209,7 +256,7 @@ def swap(run, keys=None):
     if why:
         if slot and not failures(slot):
             lead = slot
-        else:
+        elif top_failed:  # both cards failed; a failed slot card alone leaves the top card leading
             promoted = next((c for c in sel.get("order") or [] if c not in (top, slot, sel.get("consensus"))
                              and not failures(c)), None)
             lead = promoted or sel.get("consensus")
