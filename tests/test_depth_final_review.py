@@ -161,6 +161,13 @@ class Rec3CliTest(Base):
             self.assertIn(f"{r} (depth/referees/{r}.json)", msg)
             self.assertIn("target", msg)
 
+    def test_packs_and_preflight_errors_exit_1_with_a_message(self):  # final re-review: Rec 3 residue
+        for argv, fn in ((["packs", str(self.run)], "write_packs"), (["preflight", str(self.run)], "preflight")):
+            with mock.patch.object(depth, fn, side_effect=OSError("local/manifest.json is a directory")), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+                depth.main(argv)
+            self.assertIn(f"{argv[0]} error: OSError: local/manifest.json is a directory", str(e.exception.code))
+
     def test_memo_errors_exit_1_with_a_message(self):
         fx.write(self.run, "deliverables/memo.md", "# M\n")
         with mock.patch.object(depth_memo, "memo_problems", side_effect=KeyError("caps")), \
@@ -264,6 +271,13 @@ class I3NormalizeTest(unittest.TestCase):
         self.assertNotIn("h1-C", text)
         self.assertNotIn("_Run", text)
         self.assertIn("Grow drywood work first.", text)
+
+    def test_an_absolute_path_naming_the_arm_folder_is_dropped(self):  # final re-review: I3 residue
+        memo = ("# Memo\n\nGrow drywood first; the chain is in "
+                "`/Users/o/h1/arm-C/research/2026-12-01-h1-ab12/depth/chain.json`, see also /x/arm-D/memo.md.\n")
+        text, _ = precheck.normalize(memo)
+        self.assertNotIn("arm-", text)
+        self.assertIn("Grow drywood first; the chain is in", text)
 
 
 if __name__ == "__main__":

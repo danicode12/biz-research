@@ -86,16 +86,16 @@ def removed(run):
 
 
 def plan_controls(run):
-    """A hash of the PLAN.md lines the depth stage reads live, outside plan.json's flags: `**Depth off:**`,
-    `**Discovery bars:**` and the `## Depth directions` section. status.py logs it with an approval that has plan
-    flags; edited_flags compares it, so an edit after the approval is refused like a flag's."""
+    """A hash of the PLAN.md lines the depth stage reads live, outside plan.json's flags: `**Depth off:**` and
+    `**Discovery bars:**`. status.py logs it with an approval that has plan flags; edited_flags compares it, so an edit
+    after the approval is refused like a flag's. `## Depth directions` is left out: engine.md §4.1b has the conductor
+    write the owner's hints there after the approval (before `theses`), and they only steer the theses."""
     try:
         text = (run_dir(run) / "PLAN.md").read_text(encoding="utf-8")
     except OSError:
         text = ""
     off, bars = OFF_LINE.search(text), depth_rank.BAR_LINE.search(text)
-    parts = [off.group(0).strip() if off else None, bars.group(0).strip() if bars else None,
-             (dio.section(text, "depth directions") or "").strip() or None]
+    parts = [off.group(0).strip() if off else None, bars.group(0).strip() if bars else None]
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -618,7 +618,7 @@ def git_tag():
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-CONTROLS = "Depth off, Discovery bars or Depth directions"  # the lines plan_controls hashes
+CONTROLS = "Depth off or Discovery bars"  # the lines plan_controls hashes
 
 
 def edited_flags(run):
@@ -704,7 +704,11 @@ def main(argv=None):
             _error("specs", a.run, e)
         print(json.dumps(out, indent=2, ensure_ascii=False))
     elif a.cmd == "packs":
-        print(json.dumps(write_packs(a.run), indent=2, ensure_ascii=False))
+        try:
+            out = write_packs(a.run)
+        except Exception as e:  # noqa: BLE001
+            _error("packs", a.run, e)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
     elif a.cmd == "check":
         try:
             probs = check_card(a.run, a.card)
@@ -725,7 +729,10 @@ def main(argv=None):
         print(json.dumps({"problems": probs}, indent=2, ensure_ascii=False))
         sys.exit(1 if probs else 0)
     elif a.cmd == "preflight":
-        probs = preflight(a.run, a.typed, a.session_model, a.tag)
+        try:
+            probs = preflight(a.run, a.typed, a.session_model, a.tag)
+        except Exception as e:  # noqa: BLE001
+            _error("preflight", a.run, e)
         print(json.dumps({"go": not probs, "problems": probs}, indent=2, ensure_ascii=False))
         sys.exit(1 if probs else 0)
 

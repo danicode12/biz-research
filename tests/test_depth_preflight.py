@@ -79,15 +79,24 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(line["plan_controls"], depth.plan_controls(self.run))
         self.assertEqual(self.go(), [])
         plan = (self.run / "PLAN.md").read_text()
-        for edit in ("**Depth off:** deepen\n", "**Discovery bars:** N 2, X 5%\n",
-                     "## Depth directions\n- else: residential instead\n"):
+        for edit in ("**Depth off:** deepen\n", "**Discovery bars:** N 2, X 5%\n"):
             fx.write(self.run, "PLAN.md", plan + edit)
             self.assertEqual(list(depth.edited_flags(self.run)), [depth.CONTROLS], edit)
             (p,) = self.go()
-            self.assertIn("PLAN.md's Depth off, Discovery bars or Depth directions lines changed after the approval", p)
+            self.assertIn("PLAN.md's Depth off or Discovery bars lines changed after the approval", p)
             self.assertIn('status.py log RUN approval "<what the owner approved>"', p)
         fx.write(self.run, "PLAN.md", plan)
         self.assertEqual(self.go(), [])
+
+    def test_direction_hints_written_before_theses_never_need_a_reapproval(self):  # final re-review N1 (probe p7)
+        import status
+        status.log(self.run, "approval", "plan approved")
+        plan = (self.run / "PLAN.md").read_text()
+        fx.write(self.run, "PLAN.md", plan + "## Depth directions\n- else: residential and drywood instead\n")  # §4.1b
+        self.assertEqual(depth.edited_flags(self.run), {})
+        self.assertEqual(self.go(), [])
+        fx.write(self.run, "PLAN.md", plan + "## Depth directions\n- else: residential\n**Depth off:** anomaly\n")
+        self.assertEqual(list(depth.edited_flags(self.run)), [depth.CONTROLS])  # Depth off is still caught
 
     def test_an_approval_logged_before_the_controls_hash_compares_flags_only(self):
         import common

@@ -27,6 +27,7 @@ SENTENCE = re.compile(r"((?<=[.!?])\s+)")
 BLOCK_START = re.compile(r"[ \t]*(?:#{1,6} |[-*+] |\d+[.)] )")  # a heading or a list item starts its own line
 HEADING = re.compile(r"[ \t]*#{1,6} ")
 RUN_LINE = re.compile(r"[ \t]*_Run .*_[ \t]*")  # the memo's "_Run <run>, <date>. ..._" line names the arm folder
+ARM_PATH = re.compile(r"`?\S*/arm-[A-Za-z]\b[^\s`]*`?")  # a quoted path through the H1 project folder $H/arm-<X>
 ARMS = ("A", "B", "C")
 # depth_io.credit_origin minus "decoy" (copied: the tool stays stdlib-only). Verification origins (referee:*, redteam,
 # reconcile, assumption, unknown) and the consensus control never earn key credit.
@@ -78,6 +79,7 @@ def normalize(text):
     # the run line names the arm folder: drop it before the units are grouped, since _lines merges a prose line
     # (the depth opening line under it, with no blank line between) into the run line's unit
     text = "\n".join(line for line in text.split("\n") if not RUN_LINE.fullmatch(line))
+    text = ARM_PATH.sub("", text)  # the run folder name is neutral, but its project folder names the arm
     blocks = re.split(r"(?m)^(?=## )", text)
     kept = [b for b in blocks
             if not (b.startswith("## ") and b[3:].split("\n", 1)[0].strip().lower().startswith(STRIP_SECTIONS))]
