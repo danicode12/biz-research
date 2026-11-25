@@ -1,4 +1,6 @@
 """carry --deep and --frozen on a small synthetic run (blueprint §4); the real-folder checks are test_carry_real.py."""
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -13,6 +15,7 @@ import manifest
 import merge
 import prior
 import run_init
+import usage
 from carry_fixture import finished_run
 from common import prior_ids, read_jsonl
 
@@ -239,6 +242,42 @@ class ResumeAfterCarryTest(unittest.TestCase):  # T13: resume after carry ignore
             self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze", nxt)
         status.log(self.new, "stage", "analyzed", "engine 4.2: red team")
         self.assertEqual(status.resume_point(self.new)["step"], "engine 4.2: red team")
+
+    def test_a_pause_wrapping_a_skipped_step_still_resumes_at_analyze(self):
+        import status
+        run_init.carry(self.new, self.old, deep=True, frozen=True)
+        status.log(self.new, "approval", "plan approved", "engine 1: before the first wave")
+        status.log(self.new, "stage", "engine ready", "engine 2: wave loop")
+        usage.pause(self.new, owner=True)
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze")
+        usage.resume(self.new)
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze")
+        status.log(self.new, "stage", "engine ready", "engine 3.5: verification waves")
+        usage.pause(self.new, minutes=30)
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze")
+        status.log(self.new, "stage", "engine ready", "engine: verification (references/engine.md, Verification)")
+        usage.pause(self.new, owner=True)
+        self.assertEqual(status.resume_point(self.new)["step"], "engine 4.1: analyze")
+        status.log(self.new, "stage", "analyzed", "engine 4.2: red team")
+        usage.pause(self.new, owner=True)  # a wrapped step that is not skipped is returned as is
+        self.assertEqual(status.resume_point(self.new)["step"], "engine: paused by the owner; then engine 4.2: red team")
+
+    def test_an_unfrozen_run_returns_a_paused_next_as_is(self):
+        import status
+        run_init.carry(self.new, self.old, deep=True)
+        status.log(self.new, "approval", "plan approved", "engine 2: wave loop")
+        usage.pause(self.new, owner=True)
+        self.assertEqual(status.resume_point(self.new)["step"], "engine: paused by the owner; then engine 2: wave loop")
+
+    def test_the_resume_point_cli_prints_step_and_why(self):
+        import status
+        run_init.carry(self.new, self.old, deep=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            status.main(["resume-point", str(self.new)])
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["step"], "plan")
+        self.assertTrue(out["why"])
 
     def test_a_run_without_carry_reads_its_whole_log(self):
         import status

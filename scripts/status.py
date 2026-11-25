@@ -34,7 +34,8 @@ def log(run, event, detail, next_step=None):
 STAGE_STEPS = [("collection stopped", "engine 3.2: verification"), ("verified", "engine 4.1: analyze"),
                ("analyzed", "engine 4.2: red team"), ("red-teamed", "engine 4.3: write"), ("graded", "4 deliver"),
                ("shipped with residue", "4 deliver"), ("delivered", "5 lessons"), ("lessons saved", "done")]
-FROZEN_SKIP = re.compile(r"^engine (?:2|3)\b|^engine: verification")  # collection and verification steps
+# collection and verification steps, also when usage.py pause wrapped them ("engine: paused ...; then <step>")
+FROZEN_SKIP = re.compile(r"(?:^|; then )(?:engine (?:2|3)\b|engine: verification)")
 
 
 def resume_point(run):
@@ -51,7 +52,7 @@ def resume_point(run):
     stop = _json(run / "stop.json")
     frozen = bool(stop) and stop.get("rule") == "frozen"
     nxt = next((e["next"] for e in reversed(entries[approvals[-1]:]) if isinstance(e.get("next"), str) and e["next"]), None)
-    if nxt and not (frozen and FROZEN_SKIP.match(nxt)):
+    if nxt and not (frozen and FROZEN_SKIP.search(nxt)):
         return {"step": nxt, "why": "the latest Next after the latest approval"}
     if frozen:
         return {"step": "engine 4.1: analyze", "why": "carried with --frozen: no collection or verification stage"}
