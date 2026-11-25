@@ -203,6 +203,11 @@ def new_job(run, jtype, spec):
         spec = {**spec, "model": resolve_model(fl, job_role(jtype, spec), spec.get("model"))}
     if fl["firecrawl"] == "off" and jtype in FIRECRAWL_TYPES:  # P3: budget 0 and the hint on every web-tool job
         spec = firecrawl_off(run, jtype, spec)
+    if jtype == "write" and fl.get("depth") == "v1":  # a skipped or unconsumed depth stage is in every write's fix_list
+        import depth  # here, not at the top: depth imports jobs
+        have = spec.get("fix_list") if isinstance(spec.get("fix_list"), list) else []
+        if add := [x for x in depth.fix_lines(run) if x not in have]:
+            spec = {**spec, "fix_list": have + add}
     letter = LETTERS[jtype]
     while True:
         n = max((int(p.stem[1:]) for p in d.glob(f"{letter}*.json") if re.fullmatch(rf"{letter}\d+", p.stem)), default=0) + 1
@@ -476,6 +481,11 @@ def launchable(run, now=None):
             held.add(j)
     if (run / "depth" / "void.json").exists():  # a void depth question never ships a memo (blueprint R2)
         held |= {j for j in ready if specs[j]["type"] in ("write", "grade")}
+    writers = {j for j in ready if specs[j]["type"] in ("write", "grade")}
+    if writers and flags(run).get("depth") == "v1":
+        import depth  # nor before the depth stage settled (depth.write_hold); a trial below a quorum is voided there
+        if depth.write_hold(run):
+            held |= writers
     for j in ready:
         if specs[j]["type"] == "verify" and specs[j].get("local"):
             held.add(j)  # a local verify job (internal rows) is completed only by intake.py check, never launched

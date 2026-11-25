@@ -172,6 +172,15 @@ def check_consensus(run, job, res):
     return why or consensus_problem(run, job["id"], card, dio.ledger(run))
 
 
+def direction_problem(run, d):
+    """'' when d is one of this run's thesis directions (dio.run_directions: decision or discovery, never both)."""
+    ds = dio.run_directions(run)
+    if d in ds:
+        return ""
+    kind = "discovery" if dio.is_discovery(run) else "decision"
+    return f"a thesis job needs a direction, one of {', '.join(ds)} in a {kind} run (spec has {d!r})"
+
+
 def check_thesis(run, job, res):
     card, why = _card_or_why(run, job, res)
     if why:
@@ -179,9 +188,8 @@ def check_thesis(run, job, res):
     if job["mode"] == "inherited":
         return thesis_problem(run, job["id"], card, "inherited", dio.ledger(run))
     d = job.get("direction")
-    if d not in dio.DECISION_DIRECTIONS + dio.DISCOVERY_DIRECTIONS:
-        known = ", ".join(dict.fromkeys(dio.DECISION_DIRECTIONS + dio.DISCOVERY_DIRECTIONS))
-        return f"a thesis job needs a direction, one of {known} (spec has {d!r})"
+    if why := direction_problem(run, d):
+        return why
     public = set(dio.pack_ids(run, "public")) if d == "folder-blind" else None
     return thesis_problem(run, job["id"], card, f"thesis:{d}", dio.ledger(run), d, bool(job.get("contrarian")), public)
 

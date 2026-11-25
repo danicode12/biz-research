@@ -1,0 +1,569 @@
+"""The depth stage's file checks and status (blueprint v4 R1-R2). It never launches anything: the conductor creates
+the jobs it prints (references/engine.md §4.1b) and the existing wave loop runs them.
+
+  depth.py status RUN                   recompute selection, flags, gate, swap, hits and quorums; print the state
+  depth.py specs RUN <step> [--out F]   write one recipe step's job specs (JSONL), refused until the step is ready
+  depth.py packs RUN                    write the named packs to depth/packs/
+  depth.py check RUN <card>             a card's problems, and the slot rule for the slot card
+  depth.py memo RUN <memo.md>           the memo problems the grader must fail (exit 1 when any)
+"""
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import depth_cards
+import depth_gate
+import depth_io as dio
+import depth_memo
+import depth_rank
+import jobs
+from common import is_internal, own_specs, run_dir
+
+BUDGET = {"searches": 15, "fetched": 15}  # jobs.new_job zeroes Firecrawl and adds its hint under **Firecrawl:** off
+SMALL = {"searches": 10, "fetched": 10}
+PACK_ALL, PACK_PUBLIC, PACK_LOCAL = "depth/packs/all-usable.jsonl", "depth/packs/public.jsonl", "depth/packs/local.jsonl"
+TERMINAL = ("complete", "blocked", "not_found", "failed")
+GROUP_Q = {
+    "a": ("Discriminating check for card {cid}: {check}. Also measure the control metric for its control ({control}) "
+          "on the same metric the card's own argument uses."),
+    "b": ("Absence sweep for card {cid} ({decision}): find every funded direct competitor, and every incumbent or "
+          "model-vendor product, launch or roadmap page that does this. Search every family in your spec's families "
+          "and log every query. Put every player you find in sweep.found_names, competitor or not."),
+    "c": ("Demand, buyer universe and price for card {cid} ({decision}): solution-spend signals (spend on incumbent "
+          "tools or services, RFPs naming the category, paid pilots or waitlists of a comparable product), behavioural "
+          "signals, the buyer universe counted bottom-up, and prices."),
+    "d": ("Fundraising for card {cid} ({decision}): funds that led a round at this stage in an adjacent (not direct) "
+          "category in the last 18 months (Crunchbase News, SEC Form D, press), and the next-round bar for similar "
+          "round sizes."),
+    "e": ("Channel access and payment terms for card {cid} ({decision}): records that a non-incumbent won such work "
+          "in the last 24 months, and the buyers' payment terms."),
+}
+SWEEP2_Q = ("Second absence sweep for card {cid} ({decision}), by a different agent than the first: find every funded "
+            "direct competitor and every incumbent or model-vendor product, launch or roadmap page. Search every family "
+            "in your spec's families, including each one in must_include (the first sweep logged none there), and log "
+            "every query. Put every player you find in sweep.found_names.")
+DIRECTION_LINE = re.compile(r"^\s*-\s*([a-z-]+):\s*(.+?)\s*$", re.M)
+OFF_LINE = re.compile(r"\*\*Depth off:\*\*[ \t]*([^\n]+)", re.I)
+OFFABLE = ("inherited", "deepen", "rederive")  # the §6.3 fix cap may remove these steps, and any thesis direction
+
+
+def _collect(key, question, **extra):
+    return {"question": question, "key": key, "items": [], "budget": dict(BUDGET), **extra}
+
+
+def _latest_analysis(run):
+    files = sorted((run_dir(run) / "analysis").glob("a*.md"), key=lambda p: (len(p.stem), p.stem))
+    return f"analysis/{files[-1].name}" if files else None
+
+
+def _xlsx(run, keys):
+    a = keys.get("analyze")
+    return bool(dio.spec(run, a).get("xlsx")) if a else False
+
+
+def direction_hints(run):
+    """PLAN.md's '## Depth directions' lines ('- else: residential and drywood instead'), by direction."""
+    try:
+        text = (run_dir(run) / "PLAN.md").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    return dict(DIRECTION_LINE.findall(dio.section(text, "depth directions") or ""))
+
+
+def removed(run):
+    """PLAN.md's `**Depth off:** deepen, anomaly` line: the steps (OFFABLE) and thesis directions a §6.3 fix removed."""
+    try:
+        m = OFF_LINE.search((run_dir(run) / "PLAN.md").read_text(encoding="utf-8"))
+    except OSError:
+        m = None
+    names = {x.strip().lower() for x in re.split(r"[,;·]", m.group(1))} if m else set()
+    return {x for x in names if x in OFFABLE or x in dio.run_directions(run)}
+
+
+def directions(run):
+    """(directions, inherited): five on a decision question, four when an inherited card exists (the defer card then
+    carries the contrarian position, §7.5); discovery drops regulated-vertical instead (its playbook is Stage 2)."""
+    inherited = bool(dio.prior_ids(run))
+    drop = "regulated-vertical" if dio.is_discovery(run) else "contrarian"
+    return [d for d in dio.run_directions(run) if not (inherited and d == drop)], inherited
+
+
+def card_groups(run, card):
+    """Screen groups (R1.5): a for every card; b, c, d for discovery cards; e for decision cards. Implied: a only."""
+    if card.get("origin") == "implied":
+        return ["a"]
+    return ["a"] + (["b", "c", "d"] if dio.is_discovery(run) else []) + (["e"] if dio.is_decision(run) else [])
+
+
+def _screen(cid, card, g):
+    ctl = card.get("control")
+    dc = card.get("discriminating_check") if isinstance(card.get("discriminating_check"), dict) else {}
+    q = GROUP_Q[g].format(cid=cid, decision=card.get("decision") or "",
+                          check=dc.get("check") or f"the claim its decision rests on: {card.get('decision') or ''}",
+                          control=ctl.get("name") if isinstance(ctl, dict) else str(ctl or "none-findable"))
+    extra = {"card": cid, "group": g}
+    if g == "b":
+        extra.update(sweep=True, families=list(dio.SWEEP_FAMILIES))
+    return _collect(f"screen:{cid}:{g}", q, **extra)
+
+
+def s_extract(run, keys):
+    return [{"mode": "extract", "key": "depth:extract", "xlsx": False}] if dio.class_n_items(run) else []
+
+
+def s_local(run, keys):
+    if dio.key_state(run, "depth:extract", keys) != "complete":
+        return []
+    out = []
+    for u in dio.load_dict(dio.ddir(run) / "extract.json").get("urls") or []:
+        if isinstance(u, dict) and isinstance(u.get("url"), str):
+            h = hashlib.sha1(u["url"].encode("utf-8")).hexdigest()[:10]
+            out.append(_collect(f"local:{h}", f"Capture what this source says that the owner's notes cite it for: "
+                                f"{u['url']} ({u.get('why') or 'cited in the notes'})", url=u["url"]))
+    return out
+
+
+def s_reconcile(run, keys):
+    return [{"mode": "reconcile", "key": "analyze:reconcile", "pack": PACK_LOCAL, "xlsx": False}]
+
+
+def s_consensus(run, keys):
+    return [{"mode": "consensus", "key": "depth:consensus", "pack": PACK_ALL}]
+
+
+def s_inherited(run, keys):
+    return [{"mode": "inherited", "key": "depth:inherited", "pack": PACK_ALL}] if dio.prior_ids(run) else []
+
+
+def s_theses(run, keys):
+    ds, inherited = directions(run)
+    hints, off = direction_hints(run), removed(run)
+    return [{"mode": "thesis", "direction": d, "key": f"depth:thesis:{d}",
+             "pack": PACK_PUBLIC if d == "folder-blind" else PACK_ALL,
+             "contrarian": d == "contrarian" or (inherited and d == "defer"), "hint": hints.get(d, "")}
+            for d in ds if d not in off]
+
+
+def s_screens(run, keys):
+    return [_screen(cid, c, g) for cid, c in sorted(dio.live_cards(run, keys).items())
+            if c.get("origin") != "implied" for g in card_groups(run, c)]
+
+
+def _sweep2(run, cid, card, keys):
+    """The card's second sweep: every family, must_include the ones its first sweep (screen b) logged none in."""
+    j = keys.get(f"screen:{cid}:b")
+    rec = depth_rank.sweep_record(run, j, []) if j else None
+    logged = set(rec["families"]) if rec else set()
+    return _collect(f"sweep2:{cid}", SWEEP2_Q.format(cid=cid, decision=card.get("decision") or ""), card=cid,
+                    group="sweep2", sweep=True, families=list(dio.SWEEP_FAMILIES),
+                    must_include=[f for f in dio.SWEEP_FAMILIES if f not in logged])
+
+
+def s_sweep2(run, keys):
+    if not dio.is_discovery(run):
+        return []
+    return [_sweep2(run, cid, c, keys) for cid, c in sorted(dio.live_cards(run, keys).items())
+            if c.get("origin") != "implied"]
+
+
+def s_calc(run, keys):
+    return [{"mode": "calc", "key": "depth:calc", "xlsx": False}]
+
+
+def s_rank(run, keys):
+    return [{"mode": "depth-rank", "key": f"depth-rank:{n}"} for n in (1, 2, 3)]
+
+
+def s_deepen(run, keys):
+    return [{"mode": "deepen-rows", "key": "deepen:rows", "pack": PACK_ALL, "xlsx": False}]
+
+
+def s_implied_screens(run, keys):
+    return [_screen(cid, c, "a") for cid, c in sorted(dio.live_cards(run, keys).items()) if c.get("origin") == "implied"]
+
+
+def s_chain(run, keys):
+    return [{"mode": "chain", "key": "analyze:depth", "xlsx": False}]
+
+
+def s_flags(run, keys):
+    out = []
+    for cid, c in sorted((depth_gate.chain(run, keys).get("cards") or {}).items()):
+        for a in c.get("assumptions") or []:
+            if isinstance(a, dict) and a.get("load_bearing") is True and a.get("status") == "untested":
+                q = f"Test this assumption of card {cid}: {a.get('text')} (it fails if: {a.get('falsifier')})."
+                if a.get("regulatory"):
+                    q += " Capture the primary legal text: the section that says it and its effective date."
+                out.append(_collect(f"flag:{cid}:{a.get('id')}", q, card=cid))
+    return out
+
+
+def s_referees(run, keys):
+    m6 = set(dio.question_types(run)) & {"discovery", "growth", "fundraising", "decision"}
+    return [{"mode": "referee", "failure_mode": m, "key": f"referee:{m}", "model": dio.MODEL, "budget": dict(SMALL),
+             "inputs": ["depth/chain.json", "depth/delta.json", "depth/selection.json"]}
+            for m in ["M3", "M4"] + (["M6"] if m6 else [])]
+
+
+def s_redteam(run, keys):
+    return [{"mode": "depth-redteam", "key": "redteam", "model": dio.MODEL, "budget": dict(BUDGET),
+             "inputs": ["depth/chain.json", "depth/delta.json", _latest_analysis(run)]}]
+
+
+def s_predict(run, keys):
+    """Three isolated samples per delta that already passes gate conditions (a)-(c), each given only its question."""
+    questions = {d.get("id"): d.get("question") for d in depth_gate.deltas(run, keys)}
+    out = []
+    for g in depth_gate.gate(run, keys=keys):
+        if all(g["conditions"][k] for k in "abc"):
+            out += [{"mode": "predict", "key": f"depth:predict:{g['id']}:{n}", "question": questions[g["id"]],
+                     "model": dio.MODEL, "budget": dict(SMALL)} for n in (1, 2, 3)]
+    return out
+
+
+def s_predict_match(run, keys):
+    """One job matching every complete predict sample (key depth:predict:<delta>:<n>, as gate (d) reads it)."""
+    pairs = [{"delta": k[len("depth:predict:"):].rsplit(":", 1)[0], "sample": j}
+             for k, j in sorted(dio.complete_keys(run, "depth:predict:", keys).items())]
+    return [{"mode": "predict-match", "key": "depth:predict-match", "pairs": pairs}] if pairs else []
+
+
+def s_rederive(run, keys):
+    return [{"mode": "rederive", "key": "depth:rederive", "pack": PACK_ALL, "xlsx": False}]
+
+
+def s_answer(run, keys):
+    return [{"mode": "depth-answer", "key": "analyze:redteam", "delta": keys.get("redteam"), "flags": "all",
+             "xlsx": _xlsx(run, keys)}]
+
+
+def s_retry(run, keys):
+    if depth_gate.consumption(run, keys) != "retry-due":
+        return []
+    return [{"mode": "depth-answer", "key": f"analyze:redteam:retry:{n}", "delta": keys.get("redteam"), "flags": g,
+             "xlsx": _xlsx(run, keys)} for n, g in ((1, "referee"), (2, "local"))]
+
+
+STEPS = {  # step: (job type, spec builder, predecessor steps) in recipe order (engine.md §4.1b)
+    "extract": ("analyze", s_extract, ("a01",)),
+    "local": ("collect", s_local, ("extract",)),
+    "reconcile": ("analyze", s_reconcile, ("a01", "local")),
+    "consensus": ("judge", s_consensus, ("reconcile",)),
+    "inherited": ("strategist", s_inherited, ("consensus",)),
+    "theses": ("strategist", s_theses, ("consensus",)),
+    "screens": ("collect", s_screens, ("inherited", "theses")),
+    "sweep2": ("collect", s_sweep2, ("screens",)),
+    "calc": ("analyze", s_calc, ("sweep2",)),
+    "rank": ("judge", s_rank, ("calc",)),
+    "deepen": ("analyze", s_deepen, ("rank",)),
+    "implied-screens": ("collect", s_implied_screens, ("deepen",)),
+    "chain": ("analyze", s_chain, ("implied-screens",)),
+    "flags": ("collect", s_flags, ("chain",)),
+    "referees": ("redteam", s_referees, ("chain",)),
+    "redteam": ("redteam", s_redteam, ("chain",)),
+    "predict": ("redteam", s_predict, ("referees",)),
+    "predict-match": ("judge", s_predict_match, ("predict",)),
+    "rederive": ("analyze", s_rederive, ("chain",)),
+    "answer": ("analyze", s_answer, ("flags", "redteam", "predict-match", "rederive")),
+    "retry": ("analyze", s_retry, ("answer",)),
+}
+BEFORE_QUORUM = ("extract", "local", "reconcile", "consensus")
+AFTER_CHAIN = ("flags", "referees", "redteam", "predict", "predict-match", "rederive", "answer", "retry")
+NOT_RUN = ("deepen:", "depth:rederive", "depth:calc", "depth:predict:", "referee:")  # §7.1: printed "not run" in the memo
+
+
+def build_specs(run, step, keys):
+    """The step's specs: none for a step PLAN.md's Depth off line removed."""
+    return [] if step in removed(run) else STEPS[step][1](run, keys)
+
+
+def settled(run, step, keys, memo=None):
+    """Every job the step makes exists and is done or failed, and so are its predecessors' (a step with no jobs to
+    make settles with its predecessors)."""
+    memo = {} if memo is None else memo
+    if step not in memo:
+        if step == "a01":
+            memo[step] = dio.key_state(run, "analyze", keys) in TERMINAL
+        else:
+            memo[step] = all(settled(run, p, keys, memo) for p in STEPS[step][2]) and all(
+                dio.key_state(run, s["key"], keys) in TERMINAL for s in build_specs(run, step, keys))
+    return memo[step]
+
+
+def premise_unsent(run, keys=None):
+    """The deltas' premise rows that have no supported or partial verdict and that no verify job holds or held: gate
+    condition (e) needs a verdict on each, so they go to `jobs.py verify-batches RUN --ids` right after the chain.
+    Internal rows are left out (only intake.py check verifies them, and verify-batches never batches them)."""
+    run = run_dir(run)
+    led = dio.ledger(run)
+    seen, misses = jobs.verify_history(run)
+    seen |= {c for c, n in misses.items() if n >= 2}
+    return sorted({r for x in depth_gate.deltas(run, keys) for r in x.get("premise_rows") or []
+                   if isinstance(r, str) and r in led and not dio.verified(led, r) and r not in seen
+                   and not is_internal(led[r].get("url"))})
+
+
+def ready(run, step, keys=None):
+    """'' when the step's jobs may be created, else why not (R1: predecessors done or failed, verify waves empty after a
+    collect step and after the chain, every delta premise row sent to verification, and the stage not skipped)."""
+    run = run_dir(run)
+    keys = dio.keyed(run) if keys is None else keys
+    if step not in STEPS:
+        return f"unknown step {step!r}: one of {', '.join(STEPS)}"
+    if step not in BEFORE_QUORUM:
+        q, why = depth_gate.quorum(run, keys)
+        if q == "skipped":
+            then = ("the question is void (depth/void.json)" if dio.is_trial(run)
+                    else "run the red team as in the baseline (engine.md §4.2)")
+            return f"the depth stage was skipped ({why}): {then}"
+    memo = {}
+    waiting = [p for p in STEPS[step][2] if not settled(run, p, keys, memo)]
+    if waiting:
+        return f"waiting for {', '.join(waiting)}"
+    if step in AFTER_CHAIN and (unsent := premise_unsent(run, keys)):
+        return (f"premise rows not sent to verification yet: run jobs.py verify-batches RUN --ids {' '.join(unsent)}, "
+                "then their waves until fit says empty")
+    if (step in AFTER_CHAIN or any(STEPS.get(p, ("",))[0] == "collect" for p in STEPS[step][2])) and any(
+            jobs._spec(run, j).get("type") == "verify" for j in jobs.pending(run)):
+        return "verify jobs are pending: run their waves until fit says empty (verify-batches, then --adjudicate)"
+    if step == "chain" and not depth_rank.select(run, keys):
+        return "no depth/selection.json: the rank is below its quorum or unsettled"
+    return ""
+
+
+def write_packs(run):
+    """depth/packs/all-usable.jsonl, public.jsonl and local.jsonl: one row per line (packs.KEEP fields, no URL)."""
+    import packs
+    run = run_dir(run)
+    led = dio.ledger(run)
+    out = {}
+    for which, name in (("all", "all-usable"), ("public", "public"), ("local", "local")):
+        ids = [i for i in dio.pack_ids(run, which) if i in led]
+        text = "".join(json.dumps({k: led[i].get(k) for k in packs.KEEP}, ensure_ascii=False) + "\n" for i in ids)
+        p = dio.ddir(run) / "packs" / f"{name}.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        out[name] = len(ids)
+    return out
+
+
+def write_chain_bare(run, keys=None):
+    """depth/chain-bare.json: each chain step as a bare statement, for the re-deriver's phase 2."""
+    ch = depth_gate.chain(run, keys)
+    steps = [(cid, s) for cid, c in sorted((ch.get("cards") or {}).items()) if isinstance(c, dict)
+             for s in c.get("chain") or [] if isinstance(s, dict)]
+    dio.dump(dio.ddir(run) / "chain-bare.json",
+             {"statements": [{"id": f"s{n}", "card": cid, "text": s.get("step")} for n, (cid, s) in enumerate(steps, 1)]})
+
+
+SKIPPED = "depth stage skipped: {why} (the red team ran as in the baseline)"
+NOT_CONSUMED_FIX = ("depth stage not consumed: analyze:redteam failed after its split retry; the memo opens with "
+                    f'"{depth_memo.NOT_CONSUMED}"')
+
+
+def void_reason(run, q, qwhy, cons):
+    """Why a trial's question is void (blueprint R2, §7.1): a quorum below its bar, or analyze:redteam failed after its
+    split retry; '' otherwise and in an owner run."""
+    if not dio.is_trial(run):
+        return ""
+    if q == "skipped":
+        return f"stage skipped: {qwhy}"
+    return "analyze:redteam failed after its split retry" if cons == "void" else ""
+
+
+def _void(run, reason):
+    p = dio.ddir(run) / "void.json"
+    if reason and not p.exists():
+        dio.dump(p, {"reason": reason})
+
+
+def fix_lines(run, keys=None):
+    """The depth lines every write job's fix_list holds in an owner run (jobs.new_job adds them under depth v1): a
+    stage skipped below a quorum, a stage not consumed. A trial has none: those cases void it."""
+    run = run_dir(run)
+    if dio.is_trial(run):
+        return []
+    keys = dio.keyed(run) if keys is None else keys
+    q, qwhy = depth_gate.quorum(run, keys)
+    return (([SKIPPED.format(why=qwhy)] if q == "skipped" else [])
+            + ([NOT_CONSUMED_FIX] if depth_gate.consumption(run, keys) == "not-consumed" else []))
+
+
+def write_hold(run, keys=None):
+    """'' when a write or grade job may launch in a depth run (jobs.launchable holds both otherwise), else why not.
+    A void question never writes; a trial whose quorum failed, or whose analyze:redteam failed after its split retry,
+    is voided here (depth/void.json), so before any grade. An owner run whose quorum failed writes as the baseline
+    does. Otherwise the stage must be settled: consumption neither pending nor retry-due."""
+    run = run_dir(run)
+    keys = dio.keyed(run) if keys is None else keys
+    q, qwhy = depth_gate.quorum(run, keys)
+    cons = depth_gate.consumption(run, keys)
+    _void(run, void_reason(run, q, qwhy, cons))
+    if (dio.ddir(run) / "void.json").exists():
+        return "the question is void (depth/void.json): no memo is written or graded"
+    if q == "skipped":
+        return ""
+    if cons in depth_memo.UNSETTLED:
+        return f"the depth stage is not settled (consumption {cons}): run answer (and retry) until status says consumed"
+    return ""
+
+
+def depth_fix(run):
+    """R2, §7.1: grade failures with item depth get exactly one fix round; after it the memo ships and Residue says so.
+    Read from this run's done grade jobs in order. round: the latest grade has critical depth failures and no earlier
+    grade had any (route them into the one fix round). ship: an earlier grade had them too, and the latest grade's
+    other critical failures are none (ship with residue). residue: the latest grade's depth failures after the round."""
+    run = run_dir(run)
+    grades = []
+    for j, s in sorted(own_specs(run, strict=False).items(), key=lambda x: (len(x[0]), x[0])):
+        if s.get("type") == "grade" and jobs.is_done(run, j):
+            g = dio.load_dict(run / "verification" / f"{j}.grade.json")
+            grades.append([f for f in g.get("failures") or []
+                           if isinstance(f, dict) and f.get("severity") == "critical"])
+    deps = [f for f in grades[-1] if f.get("item") == "depth"] if grades else []
+    if not deps:
+        return {"round": False, "ship": False, "residue": []}
+    if not any(f.get("item") == "depth" for g in grades[:-1] for f in g):
+        return {"round": True, "ship": False, "residue": []}
+    return {"round": False, "ship": len(deps) == len(grades[-1]),
+            "residue": [f"depth check failed after its one fix round ({f.get('kind')}): {f.get('note')}" for f in deps]}
+
+
+def promoted_sweep(run, sw, keys):
+    """The promoted card's second sweep (blueprint R2: a promoted card gets its second sweep): the job keyed
+    sweep2:<card>, created here when it does not exist yet; None when swap promoted no card."""
+    cid = sw.get("promoted")
+    if not cid:
+        return None
+    if f"sweep2:{cid}" in keys:
+        return keys[f"sweep2:{cid}"]
+    card = dio.load_dict(dio.ddir(run) / "cards" / f"{cid}.json")
+    return jobs.new_job(run, "collect", _sweep2(run, cid, card, keys))
+
+
+def specs(run, step, out=None):
+    """Write the step's job specs as JSONL and return {"step", "type", "file", "count", "keys"}. The conductor then runs
+    `jobs.py new RUN <type> @<file>` (when count > 0); J1 makes a rerun after a resume create nothing twice."""
+    run = run_dir(run)
+    keys = dio.keyed(run)
+    if why := ready(run, step, keys):
+        raise ValueError(why)
+    if step in ("reconcile", "consensus", "inherited", "theses", "deepen", "rederive"):
+        write_packs(run)
+    if step == "rederive":
+        write_chain_bare(run, keys)
+    jtype = STEPS[step][0]
+    items = build_specs(run, step, keys)
+    path = Path(out) if out else run / "jobs" / f"depth-{step}.jsonl"
+    path.write_text("".join(json.dumps(s, ensure_ascii=False) + "\n" for s in items), encoding="utf-8")
+    return {"step": step, "type": jtype, "file": str(path), "count": len(items), "keys": [s["key"] for s in items]}
+
+
+def status(run, today=None):
+    """Recompute and write the derived files (selection once; flags, gate, swap, hits, status every call; reconcile
+    'not run' when reconcile failed; void.json in a void trial) and return the state the conductor acts on."""
+    run = run_dir(run)
+    d = dio.ddir(run)
+    keys = dio.keyed(run)
+    if dio.key_state(run, "analyze:reconcile", keys) in depth_gate.FAILED:
+        dio.dump(d / "reconcile.json", {"status": "not run"})
+    sel = depth_rank.select(run, keys, today)  # ValueError on an unreadable selection.json: main prints it
+    if depth_gate.chain(run, keys):
+        write_chain_bare(run, keys)
+    q, qwhy = depth_gate.quorum(run, keys)
+    cons = depth_gate.consumption(run, keys)
+    sw = depth_gate.swap(run, keys)
+    psweep = promoted_sweep(run, sw, keys)
+    keys = dio.keyed(run)
+    h = depth_gate.hits(run, keys)
+    dio.dump(d / "flags.json", {"flags": depth_gate.build_flags(run, keys)})
+    dio.dump(d / "gate.json", {"deltas": depth_gate.gate(run, keys=keys)})
+    dio.dump(d / "swap.json", sw)
+    dio.dump(d / "hits.json", h)
+    _void(run, void_reason(run, q, qwhy, cons))
+    todo = [s for s in STEPS if not ready(run, s, keys)
+            and any(dio.key_state(run, x["key"], keys) == "absent" for x in build_specs(run, s, keys))]
+    out = {"quorum": q, "quorum_why": qwhy, "consumption": cons, "void": (d / "void.json").exists(),
+           "selection": {"top": sel.get("top"), "slot": sel.get("slot")} if sel else None, "lead": sw.get("lead"),
+           "credited": h["credited"], "memo_first_line": depth_memo.first_line(cons, h["credited"]),
+           "verify_ids": premise_unsent(run, keys),
+           "not_run": sorted(k for k, j in keys.items() if k.startswith(NOT_RUN) and dio.job_state(run, j) in depth_gate.FAILED),
+           "fix_list": fix_lines(run, keys), "ready": todo, "write_hold": write_hold(run, keys),
+           "depth_fix": depth_fix(run), "promoted_sweep": psweep}
+    dio.dump(d / "status.json", out)
+    return out
+
+
+def check_card(run, cid):
+    """A card's problems as the validators see them, plus the slot rule when it is the selected slot card."""
+    run = run_dir(run)
+    card = depth_cards._card(run, cid)
+    if card is None:
+        return [f"depth/cards/{cid}.json is missing or not a JSON object"]
+    led = dio.ledger(run)
+    o = str(card.get("origin") or "")
+    if o == "consensus":
+        why = depth_cards.consensus_problem(run, cid, card, led)
+    elif o in ("implied", "decoy"):
+        why = depth_cards.thesis_problem(run, cid, card, o, led, blind=o == "implied")
+    else:
+        spec = dio.spec(run, cid) if cid in jobs.all_ids(run) else {}
+        d = (spec.get("direction") or o[len("thesis:"):]) if o.startswith("thesis:") else None
+        why = (depth_cards.direction_problem(run, d) if d is not None else "") or depth_cards.thesis_problem(
+            run, cid, card, o, led, card.get("direction") if d is not None else None, bool(spec.get("contrarian")))
+    out = [why] if why else []
+    sel = dio.load_dict(dio.ddir(run) / "selection.json")
+    if sel.get("slot") == cid:
+        if slot := depth_rank.slot_problem(run, cid, card, dio.consensus(run)[1], led=led):
+            out.append(slot)
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status").add_argument("run")
+    sp = sub.add_parser("specs")
+    sp.add_argument("run")
+    sp.add_argument("step", choices=list(STEPS))
+    sp.add_argument("--out")
+    sub.add_parser("packs").add_argument("run")
+    ck = sub.add_parser("check")
+    ck.add_argument("run")
+    ck.add_argument("card")
+    mm = sub.add_parser("memo")
+    mm.add_argument("run")
+    mm.add_argument("memo")
+    a = ap.parse_args(argv)
+    if a.cmd == "status":
+        try:
+            print(json.dumps(status(a.run), indent=2))
+        except ValueError as e:  # an unreadable selection.json (depth_rank.select)
+            sys.exit(f"status error: {e}")
+    elif a.cmd == "specs":
+        try:
+            print(json.dumps(specs(a.run, a.step, a.out), indent=2))
+        except ValueError as e:
+            sys.exit(f"not ready: {e}")
+    elif a.cmd == "packs":
+        print(json.dumps(write_packs(a.run), indent=2))
+    elif a.cmd == "check":
+        probs = check_card(a.run, a.card)
+        print(json.dumps({"card": a.card, "problems": probs}, indent=2))
+        sys.exit(1 if probs else 0)
+    elif a.cmd == "memo":
+        memo = Path(a.memo)
+        if not memo.is_absolute() and not memo.is_file() and (run_dir(a.run) / memo).is_file():
+            memo = run_dir(a.run) / memo  # RUN/deliverables/memo.md, or deliverables/memo.md inside the run
+        if not memo.is_file():
+            sys.exit(f"memo not found: {a.memo}")
+        probs = depth_memo.memo_problems(a.run, memo)
+        print(json.dumps({"problems": probs}, indent=2, ensure_ascii=False))
+        sys.exit(1 if probs else 0)
+
+
+if __name__ == "__main__":
+    main()

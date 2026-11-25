@@ -103,6 +103,7 @@ class QuorumConsumptionTest(unittest.TestCase):
         self.assertEqual(depth_gate.consumption(self.run), "void")
 
     def test_a_void_question_never_launches_its_writer(self):  # T13
+        self.answer("complete")  # a settled stage (depth.write_hold holds the writer before it)
         w = jobs.new_job(self.run, "write", {"deliverable": "deliverables/memo.md"})
         self.assertIn(w, jobs.launchable(self.run)["launch"])
         dio.dump(self.run / "depth" / "void.json", {"reason": "stub"})

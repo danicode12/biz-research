@@ -77,6 +77,11 @@ def is_decision(run):
     return "decision" in question_types(run)
 
 
+def run_directions(run):
+    """The thesis directions this run may use: the discovery set on a discovery question, the decision set otherwise."""
+    return DISCOVERY_DIRECTIONS if is_discovery(run) else DECISION_DIRECTIONS
+
+
 def materiality(run):
     """The plan's Materiality gap (a percent in plan.json, 25 by default [J]) as a fraction."""
     try:
