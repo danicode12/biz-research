@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
-                    run_dir, run_mutex, set_active, sha256_text, write_atomic)
+                    prior_jobs, run_dir, run_mutex, set_active, sha256_text, upgraded, write_atomic)
 from merge import SEVERITY
 
 LETTERS = {"collect": "c", "datapull": "d", "extract": "x", "verify": "v", "estimate": "e",
@@ -103,9 +103,23 @@ def refresh(run):
     return out
 
 
+def job_with_key(run, key):
+    """The job of this run (never a deep carry's prior job) whose spec has `key`, or None."""
+    if not (isinstance(key, str) and key):
+        return None
+    skip = prior_jobs(run)
+    return next((j for j in all_ids(run) if j not in skip and _spec(run, j).get("key") == key), None)
+
+
 def new_job(run, jtype, spec):
+    """Create a job and return its ID. In an upgraded run (common.upgraded) a spec whose `key` an existing job of this
+    run already has returns that job's ID instead (J1): a re-entered step never makes a second job."""
     d = _dir(run)
     d.mkdir(parents=True, exist_ok=True)
+    if upgraded(run) and (have := job_with_key(run, spec.get("key"))):
+        if _spec(run, have)["type"] != jtype:
+            raise ValueError(f"key {spec['key']!r} belongs to {have}, a {_spec(run, have)['type']} job, not {jtype}")
+        return have
     version = spec.get("template_version", 1)
     if spec.get("template"):
         tpl = template(run, spec["template"])

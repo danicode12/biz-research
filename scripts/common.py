@@ -251,6 +251,35 @@ def flags(run):
     return {**FLAG_DEFAULTS, **plan_flags(run)}
 
 
+PRIOR_IDS = "local/prior-ids.json"  # run_init.py carry --deep: {"source", "carried", "rows": [...], "jobs": [...]}
+
+
+def prior_ids(run):
+    """RUN/local/prior-ids.json as a dict, or {} for a run that no deep carry made."""
+    try:
+        p = json.loads((run_dir(run) / PRIOR_IDS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return p if isinstance(p, dict) else {}
+
+
+def prior_rows(run):
+    """The evidence row IDs a deep carry brought in (set; empty for any other run)."""
+    return {r for r in prior_ids(run).get("rows") or [] if isinstance(r, str)}
+
+
+def prior_jobs(run):
+    """The job IDs a deep carry brought in (set; empty for any other run). Their specs are never edited; readers that
+    look jobs up by item or key skip them."""
+    return {j for j in prior_ids(run).get("jobs") or [] if isinstance(j, str)}
+
+
+def upgraded(run):
+    """The run uses the depth-stage upgrade: PLAN.md set a flag line, or `run_init.py carry --deep` made it
+    (RUN/local/prior-ids.json). Upgrade-only behaviour (jobs.py new's key reuse) is off otherwise."""
+    return bool(plan_flags(run)) or (run_dir(run) / PRIOR_IDS).is_file()
+
+
 # Exact model IDs (blueprint §6). An alias in a spec or on the Models line resolves to its ID.
 MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
              "fable": "claude-fable-5-2"}
