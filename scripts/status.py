@@ -38,6 +38,15 @@ STAGE_STEPS = [("collection stopped", "engine 3.2: verification"), ("verified", 
 FROZEN_SKIP = re.compile(r"(?:^|; then )(?:engine (?:2|3)\b|engine: verification)")
 
 
+# a depth run (depth: v1 logged at approval): "analyzed" resumes at the depth stage, "deepened" at the red team
+DEPTH_STAGE_STEPS = [("deepened", "engine 4.2: red team"), ("analyzed", "engine 4.1b: depth stage")]
+
+
+def stage_steps(run):
+    """STAGE_STEPS, with the depth stage's two lines first when the latest approval logged depth v1."""
+    return DEPTH_STAGE_STEPS + STAGE_STEPS if approved_flags(run).get("depth") == "v1" else STAGE_STEPS
+
+
 def resume_point(run):
     """Where a resumed conductor continues, read only from the log after the latest carry line (a carried log holds
     the source run's approval and stage lines): {"step", "why"}. No approval there: the plan step (SKILL.md §2;
@@ -62,7 +71,7 @@ def resume_point(run):
         return {"step": "engine 4.1: analyze", "why": "carried with --frozen: the collection loop (§2) and §3 never run"}
     stages = [str(e.get("detail") or "") for e in entries if e.get("event") == "stage"]
     for detail in reversed(stages):
-        step = next((s for k, s in STAGE_STEPS if detail.startswith(k)), None)
+        step = next((s for k, s in stage_steps(run) if detail.startswith(k)), None)
         if step:
             return {"step": step, "why": f"the step after the stage line {detail!r}"}
     return ({"step": "engine 3.1: verification", "why": "stop.json exists and no stage line follows it"} if stop
