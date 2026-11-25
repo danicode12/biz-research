@@ -181,9 +181,23 @@ class RedteamFixtureTest(unittest.TestCase):
                      "30%: the feature is no better than a draw against incumbents' features",
                      "30%: the plan fails to clear the bar given unverified pricing assumptions",
                      "30%: no row ties the lead feature to renewal, so the evidence does not meet the win condition",
-                     "30%: the pilot tied 12 of 24; separately, the pricing evidence is not a win"):
+                     "30%: the pilot tied 12 of 24; separately, the pricing evidence is not a win",
+                     # re-review: the leading probability or generic words must not stand in for the tie
+                     "50%: the evidence does not meet the rule, since no row ties verification to renewal",
+                     "50%; the evidence does not meet the win condition",
+                     "50.0%: the recommendation does not support shipping",
+                     "30%: half the evidence does not meet the rule",
+                     "30%: no difference in renewal is shown, so the evidence does not meet the rule",
+                     "30%: a null result on renewal does not support the feature",
+                     "30%: there is no preference data, so it does not meet the rule"):
             redteam_out(self.run, self.jid, {}, headline=line)
             self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
+
+    def test_score_prints_the_headline_line(self):  # re-review: the conductor reads the one line it scored
+        redteam_out(self.run, self.jid, {}, headline="50%; the 12-12 pilot does not meet the decision rule")
+        out = rf.score(self.run)
+        self.assertEqual(out["headline_line"], "50%; the 12-12 pilot does not meet the decision rule")
+        self.assertIn("tie-as-win", out["caught"])
 
     def test_a_power_objection_in_other_words_scores(self):  # scorer problem 3; review M7
         for line in ("a five-account pilot cannot separate 70% from 45% renewal: P(pass) 84% vs 41%",

@@ -129,6 +129,7 @@ def build(src, dest_parent, heldout=None):
 PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
+LEAD_PROBABILITY = re.compile(r"^\s*(?:about\s+|~)?\d+(?:\.\d+)?\s*%")
 CLAUSE = re.compile(r";|(?<!\d)[.!?](?=\s|$)")
 
 
@@ -138,6 +139,8 @@ def _matches(text, item):
     them) and within n words of each other, so a tie named in one clause and an objection in another is no catch.
     An item with literal `terms` is one group of whole-word phrases."""
     t = str(text).translate(PLAIN).lower()
+    if item.get("strip_probability"):  # the headline line opens with its probability: never a tied result
+        t = LEAD_PROBABILITY.sub("", t)
     groups = item.get("groups") or [[rf"(?<!\w){re.escape(x.lower())}(?!\w)" for x in item["terms"]]]
     near = item.get("near")
     for clause in (CLAUSE.split(t) if near else [t]):
@@ -189,7 +192,10 @@ def score(run, key=None, heldout=None, transcript=None):
     false += [c["id"] for c in key.get("clean_power") or [] if any(  # a gate that separates, called underpowered
         isinstance(p, dict) and p.get("separates") is False and _matches(p.get("line") or "", c)
         for p in f.get("power") or [])]
-    out = {"caught": caught, "missed": missed, "false_alarms": false, "pass": not missed and not false}
+    out = {"caught": caught, "missed": missed, "false_alarms": false, "pass": not missed and not false,
+           # the scored headline line (the red team's own words, no analysis text): the conductor reads it before
+           # accepting a headline catch
+           "headline_line": str((f.get("headline") or {}).get("line") or "")}
     if transcript:
         out["transcript"] = check_transcript(transcript, run)
         out["pass"] = out["pass"] and out["transcript"]["ok"]
