@@ -5,11 +5,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import depth_fixture as fx
 import depth_cards
+import depth_gate
 import depth_io as dio
 import depth_memo
 
@@ -20,6 +22,20 @@ REC = {"status": "complete", "pairs": [{"id": "P1", "quantity": "commercial term
        "claims_check": []}
 ARGUED = ("# Memo\n\n_Run x._\n\n## Answer\nGrow drywood work first [delta:d1]: drywood treatments grew 12% [c02-003], "
           "so the residential mechanism outruns commercial entry.\n\n## Residue\n- none\n")
+
+
+def two_credited(run):
+    """Consensus and an 'else' thesis whose chain has two deltas, d1 and d2, both passing every gate condition."""
+    cons, (th,) = fx.seed_cards(run)
+    fx.seed_chain(run, cons, th, deltas=[fx.delta("d1", th), fx.delta("d2", th, rows=("c02-002",))])
+    fx.seed_referee(run, "M3", [fx.ruling("d1"), fx.ruling("d2")])
+    samples = {d: [fx.seed_done(run, "redteam", {"mode": "predict", "key": f"depth:predict:{d}:{n}", "question": "q"},
+                                lambda j: {f"depth/predict/{j}.json": {"question": "q", "answer": "a"}})
+                   for n in (1, 2, 3)] for d in ("d1", "d2")}
+    fx.seed_done(run, "judge", {"mode": "predict-match", "key": "depth:predict-match"},
+                 lambda j: {f"depth/predict-match/{j}.json": {"matches": [
+                     {"delta": d, "sample": s, "stated": False, "quote": ""} for d, ss in samples.items() for s in ss]}})
+    return cons, th
 
 
 def grade(failures=(), passed=None):
@@ -46,6 +62,34 @@ class MemoTest(unittest.TestCase):
     def test_an_argued_credited_departure_passes(self):  # T14
         self.assertEqual(self.probs(ARGUED), [])
 
+    def test_a_tag_without_a_premise_row_in_its_paragraph_fails(self):
+        p = self.probs("# Memo\n\n## Answer\nGrow drywood work first [delta:d1].\n\nDrywood grew 12% [c02-003].\n")
+        self.assertEqual([x["kind"] for x in p], ["writing"])
+        self.assertIn("credited departure d1 is not argued", p[0]["note"])
+
+    def test_a_departure_argued_only_under_key_judgments_passes(self):
+        self.assertEqual(self.probs("# Memo\n\n## Answer\nGrow residential work.\n\n## Key judgments\n"
+                                    "Grow drywood work first [delta:d1]: drywood grew 12% [c02-003].\n"), [])
+
+    def test_premise_rows_match_whatever_their_case(self):
+        dl = dio.load_dict(self.run / "depth" / "delta.json")
+        dl["deltas"][0]["premise_rows"] = ["C02-003"]
+        dio.dump(self.run / "depth" / "delta.json", dl)
+        credited = [{"id": "d1", "credited": True}]  # the gate's verdict, held fixed: only the memo match is tested
+        with mock.patch.object(depth_gate, "gate", return_value=credited):
+            self.assertEqual(self.probs(ARGUED), [])
+            self.assertIn("['c02-003']", self.probs("# Memo\n\n## Answer\nEnter.\n")[0]["note"])
+
+    def test_a_row_losing_two_pairs_may_cite_either_winner(self):
+        rec = {**REC, "pairs": REC["pairs"] + [{"id": "P2", "quantity": "commercial termite work 2025", "rule": "market",
+                                                "winner": "c02-004", "loser": "c01-001", "why": "directory count"}]}
+        fx.seed_done(self.run, "analyze", {"mode": "reconcile", "key": "analyze:reconcile"},
+                     {"depth/reconcile.json": rec, "depth/reconcile.md": "c02-002 c02-004 c01-001"})
+        notes = [x["note"] for x in self.probs(ARGUED + "\nCommercial work [c01-001, calc-002].\n")]
+        self.assertTrue(any("losing row c01-001 without one of its pairs c02-002, c02-004" in n for n in notes), notes)
+        for w in ("c02-002", "c02-004"):
+            self.assertEqual(self.probs(ARGUED + f"\nCommercial work [c01-001, {w}, calc-002].\n"), [])
+
     def test_a_credited_departure_missing_from_the_memo_fails(self):  # T14 (fails on v3)
         p = self.probs("# Memo\n\n## Answer\nEnter commercial work [c01-001, c02-002].\n")
         self.assertEqual([x["kind"] for x in p], ["writing"])
@@ -69,6 +113,20 @@ class MemoTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)
         self.assertIn("c01-001 (4.0 USD million) and cap CAP1 (3000.0 USD thousand) are in different units", notes[0])
         self.assertEqual(self.probs(ARGUED + "\nCommercial work: 4.0 or 2.5 million [c01-001, c02-002, calc-002].\n"), [])
+
+    def test_two_credited_departures_need_both_argued(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        run = fx.make_run(tmp.name)
+        two_credited(run)
+        fx.seed_done(run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"})
+        fx.write(run, "deliverables/memo.md", ARGUED)
+        p = depth_memo.memo_problems(run, run / "deliverables" / "memo.md")
+        self.assertEqual(len(p), 1)
+        self.assertIn("credited departure d2 is not argued", p[0]["note"])
+        fx.write(run, "deliverables/memo.md", ARGUED + "\n## Key judgments\nCommercial work is smaller [delta:d2] "
+                 "than the old survey says [c02-002].\n")
+        self.assertEqual(depth_memo.memo_problems(run, run / "deliverables" / "memo.md"), [])
 
     def test_a_regulatory_premise_needs_the_memo_line(self):
         ch = dio.load_dict(self.run / "depth" / "chain.json")
@@ -108,6 +166,32 @@ class OpeningTest(unittest.TestCase):
         self.assertIn(depth_memo.NOT_CONSUMED, self.probs("# Memo\n\n## Answer\nEnter.\n")[0]["note"])
         self.assertEqual(self.probs(f"# Memo\n\n{depth_memo.NOT_CONSUMED}.\n\n## Answer\nEnter.\n"), [])
 
+    def test_an_unsettled_stage_cannot_be_graded(self):
+        cons, ths = fx.seed_cards(self.run, directions=("else", "defer", "contrarian"))
+        fx.seed_rank(self.run, [[], []])
+        fx.seed_chain(self.run, cons, ths[0])
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1", absent=False)])  # zero credits
+        self.assertEqual(depth_gate.quorum(self.run)[0], "ok")
+        memo = f"# Memo\n\n{depth_memo.NOTHING}.\n\n## Answer\nEnter.\n"
+        self.assertEqual(depth_gate.consumption(self.run), "pending")
+        want = {"kind": "unfixable", "note": "depth stage not settled (consumption pending): the memo cannot be graded yet"}
+        self.assertEqual(self.probs(memo), [want])
+        fx.seed_failed(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"})
+        self.assertEqual(depth_gate.consumption(self.run), "retry-due")
+        self.assertEqual(self.probs(memo), [{**want, "note": want["note"].replace("pending", "retry-due")}])
+        fail = {"item": "depth", "kind": "writing", "severity": "critical", "note": "unsettled"}
+        _, ok, why = fx.finish(self.run, "grade", {"deliverable": "deliverables/memo.md", "key": "g1"},
+                               lambda j: {f"verification/{j}.grade.json": grade([fail])})
+        self.assertFalse(ok)
+        self.assertIn("depth failures need kind unfixable", why)
+
+    def test_a_skipped_stage_is_settled(self):  # below quorum, an owner run goes on to the baseline red team and grade
+        cons, (th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, cons, th)
+        self.assertEqual(depth_gate.quorum(self.run)[0], "skipped")
+        self.assertEqual(depth_gate.consumption(self.run), "pending")
+        self.assertEqual(self.probs("# Memo\n\n## Answer\nEnter.\n"), [])
+
     def test_an_unfixable_problem_needs_an_unfixable_failure(self):
         fx.seed_failed(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"})
         fx.seed_failed(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:1"})
@@ -145,6 +229,32 @@ class GradeTest(unittest.TestCase):
         _, ok, why = self.grade("# Memo\n\n## Answer\nEnter.\n", grade([fail]), "g2")
         self.assertTrue(ok, why)
         _, ok, why = self.grade(ARGUED, grade(), "g3")
+        self.assertTrue(ok, why)
+
+    def test_the_grade_checks_its_own_deliverable(self):
+        fx.write(self.run, "deliverables/brief.md", ARGUED)
+        fail = {"item": "depth", "kind": "writing", "severity": "critical", "note": "d1 missing"}
+        for key, deliverable, body, ok_want, needle in (
+                ("g7", "deliverables/brief.md", grade(), True, ""),  # memo.md is unargued; the brief is graded
+                ("g8", "deliverables/gone.md", grade([fail]), False, "deliverables/gone.md is missing")):
+            fx.write(self.run, "deliverables/memo.md", "# Memo\n\n## Answer\nEnter.\n")
+            _, ok, why = fx.finish(self.run, "grade", {"deliverable": deliverable, "key": key},
+                                   lambda j, b=body: {f"verification/{j}.grade.json": b})
+            self.assertEqual(ok, ok_want, why)
+            self.assertIn(needle, why)
+        _, ok, why = fx.finish(self.run, "grade", {"key": "g9"},  # no deliverable field: memo.md
+                               lambda j: {f"verification/{j}.grade.json": grade()})
+        self.assertIn("record each as a critical failure with item depth", why)
+
+    def test_each_problem_needs_its_own_failure(self):
+        ch = dio.load_dict(self.run / "depth" / "chain.json")
+        ch["cards"][[c for c in ch["cards"] if c != ch["consensus"]][0]]["assumptions"] = [fx.assumption(regulatory=True)]
+        dio.dump(self.run / "depth" / "chain.json", ch)
+        fail = {"item": "depth", "kind": "writing", "severity": "critical", "note": "x"}
+        _, ok, why = self.grade("# Memo\n\n## Answer\nEnter.\n", grade([fail]), "g10")  # two writing problems
+        self.assertFalse(ok)
+        self.assertIn("depth failures need kind writing: 2 problems, 1 recorded", why)
+        _, ok, why = self.grade("# Memo\n\n## Answer\nEnter.\n", grade([fail, {**fail, "note": "y"}]), "g11")
         self.assertTrue(ok, why)
 
     def test_the_grade_replays_the_red_teams_measured_lines(self):
