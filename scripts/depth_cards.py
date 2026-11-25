@@ -20,13 +20,19 @@ def problem(run, job, res):
     if not dio.depth_on(run):  # a no-flag run is the baseline, whatever a job's mode is called
         return ""
     m = job.get("mode")
-    if m in jobs.DEPTH_MODES:
-        fn = CHECKS.get((job["type"], m))
-        t = job["type"]
-        return fn(run, job, res) if fn else f"mode {m!r} is not a depth mode of {'an' if t[:1] in 'aeiou' else 'a'} {t} job"
-    for hook in HOOKS:
-        if why := hook(run, job, res):
-            return why
+    t = job["type"]
+    try:
+        if m in jobs.DEPTH_MODES:
+            fn = CHECKS.get((t, m))
+            return fn(run, job, res) if fn else f"mode {m!r} is not a depth mode of {'an' if t[:1] in 'aeiou' else 'a'} {t} job"
+        for hook in HOOKS:
+            if why := hook(run, job, res):
+                return why
+    except (TypeError, KeyError, AttributeError, ValueError) as e:  # an agent file with a field of the wrong type:
+        # refused (it costs an attempt), never raised, since a crash in mark-done would stop the whole run
+        what = f"the {t} {m} job" if m in jobs.DEPTH_MODES else f"the {t} job"
+        return (f"malformed depth output of {what}: {type(e).__name__}: {e} (a field holds the wrong type: an ID "
+                "is a string, a list is a list)")
     return ""
 
 

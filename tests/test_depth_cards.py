@@ -81,6 +81,12 @@ class ThesisTest(unittest.TestCase):
         self.assertTrue(why.startswith("attempt 1: the card misses first_unjustified_step"), why)
         self.assertEqual((self.run / "jobs" / f"{jid}.attempts").read_text().split()[0], "1")
 
+    def test_a_list_where_an_id_belongs_is_refused_not_raised(self):  # a crash in mark-done would stop the run
+        jid, ok, why = self.thesis(attack=[{"claim": ["C1"], "rows": ["c02-002"]}])
+        self.assertFalse(ok)
+        self.assertIn("attempt 1: malformed depth output of the strategist thesis job", why)
+        self.assertEqual((self.run / "jobs" / f"{jid}.attempts").read_text().split()[0], "1")
+
     def test_attack_names_consensus_claims_and_the_rival_is_the_consensus_card(self):
         _, ok, why = self.thesis(attack=[{"claim": "C9", "rows": ["c02-002"]}])
         self.assertFalse(ok)

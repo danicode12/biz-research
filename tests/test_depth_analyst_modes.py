@@ -4,12 +4,16 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import depth_fixture as fx
 import depth_io as dio
+import depth_cards
+import jobs
+import status
 
 
 def reconcile_files(**over):
@@ -171,6 +175,48 @@ class DeepenChainRederiveTest(unittest.TestCase):
                                lambda j: {f"depth/rederive/{j}.phase1.json": p1,
                                           f"depth/rederive/{j}.json": {"reproofs": []}})
         self.assertIn("missing s1", why)
+
+
+class MalformedTest(unittest.TestCase):
+    """A list where an ID belongs is refused (it costs an attempt), never raised: a crash in mark-done stops the run."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        self.bad = reconcile_files(pairs=[{"id": "P1", "quantity": "q", "rule": "market", "winner": ["c02-002"],
+                                           "loser": "c01-001", "why": "w"}])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_validate_refuses_a_list_winner(self):
+        _, ok, why = fx.finish(self.run, "analyze", {"mode": "reconcile", "key": "analyze:reconcile"}, self.bad)
+        self.assertFalse(ok)
+        self.assertIn("attempt 1: malformed depth output of the analyze reconcile job", why)
+        self.assertIn("unhashable", why)
+
+    def test_mark_done_refuses_a_list_winner(self):
+        jid = jobs.new_job(self.run, "analyze", {"mode": "reconcile", "key": "analyze:reconcile"})
+        fx.write(self.run, "fit.json", {"action": "launch", "jobs": [jid], "trimmed": 0, "held": []})
+        status.mark_launch(self.run)
+        for rel, obj in self.bad.items():
+            fx.write(self.run, rel, obj)
+        fx.write(self.run, f"jobs/{jid}.result.json", {"status": "complete", "outputs": list(self.bad)})
+        out = status.mark_done(self.run)
+        self.assertIn("attempt 1: malformed depth output", out["validated"][jid])
+        self.assertIsNone(status.inflight(status.waves(self.run)))  # the wave closed
+
+    def test_a_hook_is_wrapped_too(self):
+        def hook(run, job, res):
+            raise KeyError("pairs")
+        with unittest.mock.patch.object(depth_cards, "HOOKS", [hook]):
+            self.assertIn("malformed depth output of the analyze job",
+                          depth_cards.problem(self.run, {"id": "a09", "type": "analyze", "key": "analyze"}, {}))
+
+    def test_other_errors_still_raise(self):  # only the malformed-input errors are caught: a real bug stays loud
+        def hook(run, job, res):
+            raise RuntimeError("bug")
+        with unittest.mock.patch.object(depth_cards, "HOOKS", [hook]), self.assertRaises(RuntimeError):
+            depth_cards.problem(self.run, {"id": "a09", "type": "analyze", "key": "analyze"}, {})
 
 
 if __name__ == "__main__":
