@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import jobs
 import ledger_add
 from common import (EFFORTS, SKILL_DIR, active_path, append_jsonl, flags, log_event, log_since_carry, model_map, now_iso,
-                    parse_iso, plan_flags, read_jsonl, resolve_model, run_dir, run_mutex)
+                    parse_iso, plan_flags, prior_ids, prior_jobs, read_jsonl, resolve_model, run_dir, run_mutex)
 from jobs import summary as job_summary
 from resolve import load_ledger
 from usage import cut_by_limit, read_usage, usage_file
@@ -40,14 +40,18 @@ FROZEN_SKIP = re.compile(r"(?:^|; then )(?:engine (?:2|3)\b|engine: verification
 
 def resume_point(run):
     """Where a resumed conductor continues, read only from the log after the latest carry line (a carried log holds
-    the source run's approval and stage lines): {"step", "why"}. No approval there: the plan step. Else the latest
-    Next from that approval on, except that a `carry --frozen` run (stop.json rule frozen) never enters collection or
+    the source run's approval and stage lines): {"step", "why"}. No approval there: the plan step (SKILL.md §2;
+    after a plain carry, analysis-campaign.md §0 step 2). Else the latest Next from that approval on, except that a `carry --frozen` run (stop.json rule frozen) never enters collection or
     verification: such a Next becomes engine 4.1. With no Next: the step after the latest stage line, else engine 2
     (before stop.json) or engine 3.1 (after it)."""
     run = run_dir(run)
     entries = log_since_carry(run)
     approvals = [n for n, e in enumerate(entries) if e.get("event") == "approval"]
     if not approvals:
+        carry = entries[0] if entries and entries[0].get("event") == "carry" else None
+        if carry and carry.get("mode") != "deep":  # a plain carry starts an analysis campaign
+            return {"step": "plan", "why": "no approval after the latest carry line: references/analysis-campaign.md §0 "
+                                           "step 2 (an analysis campaign: BRIEF.md and PLAN.md with its Carry line, ask once)"}
         return {"step": "plan", "why": "no approval after the latest carry line: SKILL.md §2 (show PLAN.md, ask once)"}
     stop = _json(run / "stop.json")
     frozen = bool(stop) and stop.get("rule") == "frozen"
@@ -55,7 +59,7 @@ def resume_point(run):
     if nxt and not (frozen and FROZEN_SKIP.search(nxt)):
         return {"step": nxt, "why": "the latest Next after the latest approval"}
     if frozen:
-        return {"step": "engine 4.1: analyze", "why": "carried with --frozen: no collection or verification stage"}
+        return {"step": "engine 4.1: analyze", "why": "carried with --frozen: the collection loop (§2) and §3 never run"}
     stages = [str(e.get("detail") or "") for e in entries if e.get("event") == "stage"]
     for detail in reversed(stages):
         step = next((s for k, s in STAGE_STEPS if detail.startswith(k)), None)
@@ -88,10 +92,14 @@ def grade_line(run):
 
 
 def firecrawl_spend(run):
-    """(searches, scrapes, estimated credits, the plan's budget or None), from the agents' result counts. A job run
-    again overwrote its result, so this is a floor."""
+    """(searches, scrapes, estimated credits, the plan's budget or None), from the agents' result counts of this run's
+    jobs (a deep carry's prior jobs spent the source run's credits). A job run again overwrote its result, so this is
+    a floor."""
     s = p = 0
+    skip = prior_jobs(run)
     for f in (run / "jobs").glob("*.result.json"):
+        if f.name.split(".")[0] in skip:
+            continue
         c = (_json(f) or {}).get("counts")
         if isinstance(c, dict):
             s += c["firecrawl_searches"] if isinstance(c.get("firecrawl_searches"), int) else 0
@@ -120,6 +128,8 @@ def render(run):
     lines = [f"# STATUS: {run.name}", "", f"_Generated {now_iso()} by status.py from files on disk. Do not edit._", "",
              "## Jobs", f"- total {js['total']} · done {js['done']} · pending {js['pending']} · failed {js['failed']}"]
     lines += [f"  - {t}: done {c['done']}, pending {c['pending']}, failed {c['failed']}" for t, c in sorted(js["by_type"].items())]
+    if js.get("prior"):
+        lines.append(f"  - prior jobs carried from {prior_ids(run).get('source')}: {js['prior']} (not counted above)")
     lines += ["", "## Evidence"]
     if ms:
         lines += [f"- rows {ms['rows']} · found {ms['found']} · quotes verified in snapshot {ms['quote_ok']} · rejects {ms['rejects']}",

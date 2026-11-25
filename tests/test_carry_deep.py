@@ -120,8 +120,29 @@ class CarryDeepTest(unittest.TestCase):
         run_init.carry(self.new, self.old)
         with self.assertRaisesRegex(ValueError, "already exists"), unittest.mock.patch("sys.stdout"):
             run_init.main(["carry", str(self.new), "--from", str(self.old)])
-        with self.assertRaisesRegex(ValueError, "--frozen needs --deep"), unittest.mock.patch("sys.stdout"):
-            run_init.main(["carry", str(self.new) + "-f", "--from", str(self.old), "--frozen"])
+
+    def test_frozen_without_deep_on_the_cli_exits_1_with_an_error_line(self):  # final review T11-5
+        import subprocess
+        script = Path(run_init.__file__)
+        out = subprocess.run([sys.executable, str(script), "carry", str(self.new), "--from", str(self.old), "--frozen"],
+                             capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (1, "", "error: --frozen needs --deep\n"))
+        self.assertFalse(self.new.exists())
+
+    def test_status_counts_only_this_runs_jobs_and_firecrawl_spend(self):  # final review: prior jobs are the source's
+        import status
+        (self.old / "jobs" / "c01.result.json").write_text(json.dumps(
+            {"status": "complete", "counts": {"firecrawl_searches": 7, "firecrawl_scrapes": 9}}))
+        run_init.carry(self.new, self.old, deep=True)
+        c = jobs.new_job(self.new, "collect", {"question": "q"})
+        (self.new / "jobs" / f"{c}.result.json").write_text(json.dumps({"counts": {"firecrawl_searches": 1}}))
+        self.assertEqual(status.firecrawl_spend(self.new)[:2], (1, 0))
+        js = jobs.summary(self.new)
+        self.assertEqual((js["total"], js["done"], js["pending"], js["prior"]), (1, 0, 1, 2))
+        text = status.render(self.new).read_text()
+        self.assertIn("- total 1 · done 0 · pending 1 · failed 0", text)
+        self.assertIn("prior jobs carried from 2026-11-10-old: 2 (not counted above)", text)
+        self.assertNotIn("prior", json.dumps(jobs.summary(self.old)))  # a run without a deep carry: the baseline shape
 
     def test_a_second_merge_keeps_the_prefixed_items(self):
         run_init.carry(self.new, self.old, deep=True)
@@ -147,6 +168,8 @@ class CarryDeepTest(unittest.TestCase):
         run_init.carry(self.new, self.old, deep=True, frozen=True)
         stop = json.loads((self.new / "stop.json").read_text())
         self.assertEqual((stop["fired"], stop["rule"], stop["gaps"], stop["skipped"]), ("frozen", "frozen", [], []))
+        self.assertNotIn("no verification", stop["reason"])  # final review T11-1: §4's targeted collects still verify
+        self.assertIn("§4", stop["reason"])
         self.assertTrue(read_jsonl(self.new / "log.jsonl")[-1]["frozen"])
 
     def test_a_plain_carry_is_unchanged(self):
@@ -278,6 +301,23 @@ class ResumeAfterCarryTest(unittest.TestCase):  # T13: resume after carry ignore
         out = json.loads(buf.getvalue())
         self.assertEqual(out["step"], "plan")
         self.assertTrue(out["why"])
+
+    def test_an_unapproved_carry_goes_to_its_own_plan_step(self):  # final review I5: deep carry vs analysis campaign
+        import status
+        run_init.carry(self.new, self.old, deep=True)
+        out = status.resume_point(self.new)
+        self.assertEqual(out["step"], "plan")
+        self.assertIn("SKILL.md §2", out["why"])
+        self.assertNotIn("analysis-campaign", out["why"])
+        plain = self.new.parent / "2026-11-24-plain"
+        run_init.carry(plain, self.old)
+        out = status.resume_point(plain)
+        self.assertEqual(out["step"], "plan")
+        self.assertIn("references/analysis-campaign.md §0 step 2", out["why"])
+        frozen = self.new.parent / "2026-11-24-frozen"
+        run_init.carry(frozen, self.old, deep=True, frozen=True)
+        status.log(frozen, "approval", "plan approved")
+        self.assertNotIn("no collection or verification", status.resume_point(frozen)["why"])  # T11-1
 
     def test_a_run_without_carry_reads_its_whole_log(self):
         import status

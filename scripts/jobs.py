@@ -666,8 +666,14 @@ def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
 
 
 def summary(run):
-    out = {"total": 0, "done": 0, "failed": 0, "pending": 0, "by_type": {}}
+    """Counts of this run's jobs by state and type. A deep carry's prior jobs are not counted: `prior` says how many
+    there are (that key only in a deep carry)."""
+    out, skip = {"total": 0, "done": 0, "failed": 0, "pending": 0, "by_type": {}}, prior_jobs(run)
+    if skip:
+        out["prior"] = len(skip & set(all_ids(run)))
     for j in all_ids(run):
+        if j in skip:
+            continue
         t = json.loads((_dir(run) / f"{j}.json").read_text(encoding="utf-8"))["type"]
         s = "done" if is_done(run, j) else "failed" if is_failed(run, j) else "pending"
         out["total"] += 1

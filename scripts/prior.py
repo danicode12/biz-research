@@ -141,7 +141,8 @@ def add_manifest_item(new, old):
 def deepen(new, old, frozen=False):
     """The `--deep` steps on a fresh clone NEW of OLD (run_init.carry made it): old engine state to prior/, items
     prefixed, any source job neither done nor failed marked failed, local/prior-ids.json, the manifest's class P item,
-    the _kb copy, and with `frozen` a stop.json, so the run analyzes the carried ledger and never collects."""
+    the _kb copy, and with `frozen` a stop.json, so the run analyzes the carried ledger and never runs the collection
+    loop or the verification stage (§4's targeted collect jobs still run and are verified)."""
     import jobs  # here: jobs imports merge, and run_init imports this module
     import merge
     moved = move_engine_state(new)
@@ -159,7 +160,8 @@ def deepen(new, old, frozen=False):
     if frozen:
         write_atomic(new / "stop.json", json.dumps(
             {"fired": "frozen", "rule": "frozen", "wave": 0, "ts": now_iso(), "gaps": [], "skipped": [],
-             "reason": f"carried with --frozen from {old.name}: the ledger is fixed (no collection, no verification stage)"},
+             "reason": f"carried with --frozen from {old.name}: the collection loop and the verification stage (engine.md "
+                       "§2, §3) never run; §4's targeted collect jobs and their verification still do"},
             indent=2))
     return {"moved": moved, "prior_rows": len(rows), "prior_jobs": len(job_ids), "kb": kb, "frozen": frozen}
 

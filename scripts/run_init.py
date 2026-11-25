@@ -217,12 +217,14 @@ def main(argv=None):
     c.add_argument("new")
     c.add_argument("--from", dest="old", required=True)
     c.add_argument("--deep", action="store_true", help="a depth run: prior items, prior-ids.json, the _kb copy")
-    c.add_argument("--frozen", action="store_true", help="with --deep: the ledger is fixed (stop.json), no collection")
+    c.add_argument("--frozen", action="store_true", help="with --deep: stop.json rule frozen: no collection loop or verification stage")
     sub.add_parser("checklist").add_argument("run")
     a = ap.parse_args(argv)
     if a.cmd == "new":
         print(new_run(a.slug, a.root, a.date))
     elif a.cmd == "carry":
+        if a.frozen and not a.deep:  # before anything: no folder is made
+            sys.exit("error: --frozen needs --deep")
         if not a.deep:  # a plain carry behaves as in the baseline: its errors raise
             print(json.dumps(carry(a.new, a.old, a.deep, a.frozen), indent=2))
         else:
