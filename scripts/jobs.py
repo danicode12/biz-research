@@ -486,6 +486,15 @@ def launchable(run, now=None):
         import depth  # nor before the depth stage settled (depth.write_hold); a trial below a quorum is voided there
         if depth.write_hold(run):
             held |= writers
+        lines = depth.fix_lines(run)  # a state reached after new_job (not consumed): in the fix_list before launch
+        for j in sorted(writers):
+            have = specs[j].get("fix_list") if isinstance(specs[j].get("fix_list"), list) else []
+            if specs[j]["type"] == "write" and (add := [x for x in lines if x not in have]):
+                p = _dir(run) / f"{j}.json"
+                s = json.loads(p.read_text(encoding="utf-8"))
+                s["fix_list"] = have + add
+                write_atomic(p, json.dumps(s, indent=2, ensure_ascii=False))
+                log_event(run, "depth", f"{j}: fix_list gets {'; '.join(add)}")
     for j in ready:
         if specs[j]["type"] == "verify" and specs[j].get("local"):
             held.add(j)  # a local verify job (internal rows) is completed only by intake.py check, never launched

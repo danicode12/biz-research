@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -187,8 +188,8 @@ def thesis(run, direction, cons, **extra):
                      lambda j: {f"depth/cards/{j}.json": fx.thesis_card(j, direction, cons, **extra)})
 
 
-class ReviewTest(unittest.TestCase):
-    """What the Task 2-8 reviews left for depth.py (numbered as in the Task 9 dispatch)."""
+class RunCase(unittest.TestCase):
+    """A fresh decision run, with helpers to skip the stage and to seed grades."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -201,10 +202,14 @@ class ReviewTest(unittest.TestCase):
         fx.seed_cards(self.run, ("else", "defer"))
         fx.seed_failed(self.run, "strategist", {"mode": "thesis", "direction": "anomaly", "key": "depth:thesis:anomaly"})
 
-    def grade(self, *fails):
-        return fx.seed_done(self.run, "grade", {"deliverable": "deliverables/memo.md"},
+    def grade(self, *fails, deliverable="deliverables/memo.md"):
+        return fx.seed_done(self.run, "grade", {"deliverable": deliverable},
                             lambda j: {f"verification/{j}.grade.json": {"pass": False, "items": [], "resolve_clean": True,
                                                                         "failures": list(fails)}})
+
+
+class ReviewTest(RunCase):
+    """What the Task 2-8 reviews left for depth.py (numbered as in the Task 9 dispatch)."""
 
     # 1. thesis direction per run
     def test_1_a_decision_run_takes_only_decision_directions(self):
@@ -314,22 +319,44 @@ class ReviewTest(unittest.TestCase):
             depth.main(["memo", str(self.run), "deliverables/none.md"])
         self.assertIn("memo not found", str(e.exception))
 
-    # 6. a promoted card gets its second sweep
-    def test_6_status_creates_the_promoted_cards_second_sweep_once(self):
-        cons, (t1, t2, t3) = fx.seed_cards(self.run, ("else", "defer", "contrarian"))
-        dio.dump(self.run / "depth" / "selection.json", {
+    # 6. a promoted card gets its second sweep (discovery runs only: decision runs have no sweeps)
+    def promote(self, run):
+        cons, (t1, t2, t3) = fx.seed_cards(run, ("else", "defer", "contrarian"))
+        dio.dump(run / "depth" / "selection.json", {
             "top": t1, "slot": t2, "consensus": cons, "order": [t1, t2, t3, cons],
             "scores": {c: {"score": [3, 1]} for c in (t1, t2, t3, cons)}})
-        fx.seed_referee(self.run, "M4", majors=[major(t1)])
-        fx.seed_referee(self.run, "M6", majors=[major(t2)])
+        fx.seed_referee(run, "M4", majors=[major(t1)])
+        fx.seed_referee(run, "M6", majors=[major(t2)])
+        return cons, t1, t2, t3
+
+    def test_6_a_decision_run_creates_no_sweep_for_a_promoted_card(self):
+        *_, t3 = self.promote(self.run)
         st = depth.status(self.run)
-        keys = dio.keyed(self.run)
-        self.assertEqual(st["promoted_sweep"], keys[f"sweep2:{t3}"])
-        spec = dio.spec(self.run, keys[f"sweep2:{t3}"])
-        self.assertEqual((spec["type"], spec["card"], spec["group"], spec["sweep"], spec["must_include"]),
-                         ("collect", t3, "sweep2", True, list(dio.SWEEP_FAMILIES)))
-        depth.status(self.run)
-        self.assertEqual(sum(k.startswith("sweep2:") for k in dio.keyed(self.run)), 1)
+        self.assertEqual(depth_gate.swap(self.run)["promoted"], t3)
+        self.assertIsNone(st["promoted_sweep"])
+        self.assertFalse(any(k.startswith("sweep2:") for k in dio.keyed(self.run)))
+
+    def test_6_a_discovery_run_reuses_the_promoted_cards_second_sweep(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d, qtypes=("discovery",))
+            cons, t1, t2, t3 = self.promote(run)
+            sweeps = {c: fx.seed_screen(run, c, "sweep2", sweep=fx.sweep_block()) for c in (t1, t2, t3)}
+            before = sorted(jobs.all_ids(run))
+            self.assertEqual(depth.status(run)["promoted_sweep"], sweeps[t3])
+            self.assertEqual(sorted(jobs.all_ids(run)), before)
+
+    def test_6_a_discovery_run_creates_a_missing_promoted_sweep_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d, qtypes=("discovery",))
+            cons, t1, t2, t3 = self.promote(run)
+            st = depth.status(run)
+            keys = dio.keyed(run)
+            self.assertEqual(st["promoted_sweep"], keys[f"sweep2:{t3}"])
+            spec = dio.spec(run, keys[f"sweep2:{t3}"])
+            self.assertEqual((spec["type"], spec["card"], spec["group"], spec["sweep"], spec["must_include"]),
+                             ("collect", t3, "sweep2", True, list(dio.SWEEP_FAMILIES)))
+            depth.status(run)
+            self.assertEqual(sum(k.startswith("sweep2:") for k in dio.keyed(run)), 1)
 
     def test_6_no_promotion_no_sweep(self):
         fx.credited_stage(self.run)
@@ -375,6 +402,69 @@ class ReviewTest(unittest.TestCase):
             depth.main(["status", str(self.run)])
         self.assertIn("status error: selection.json is unreadable", str(e.exception))
 
+
+class FixRound1Test(RunCase):
+    """Task 9 review, fix round 1 (conductor rulings)."""
+    UNFIX = {"item": "depth", "kind": "unfixable", "severity": "critical", "note": "zero credited departures"}
+    WRITE = {"item": "depth", "kind": "writing", "severity": "critical", "note": "d1 is not argued"}
+
+    def test_r1_an_unfixable_depth_failure_gets_no_round_and_ships_with_residue(self):
+        self.grade(self.UNFIX)
+        self.assertEqual(depth.status(self.run)["depth_fix"], {
+            "round": False, "ship": True,
+            "residue": ["depth check failed, unfixable (no fix round): zero credited departures"]})
+
+    def test_r1_writing_and_unfixable_mixed(self):
+        self.grade(self.WRITE, self.UNFIX)
+        self.assertEqual(depth.status(self.run)["depth_fix"], {
+            "round": True, "ship": False,
+            "residue": ["depth check failed, unfixable (no fix round): zero credited departures"]})
+        self.grade(self.WRITE, self.UNFIX)
+        self.assertEqual(depth.status(self.run)["depth_fix"], {
+            "round": False, "ship": True,
+            "residue": ["depth check failed, unfixable (no fix round): zero credited departures",
+                        "depth check failed after its one fix round (writing): d1 is not argued"]})
+
+    def test_r5_only_grades_of_the_memo_count(self):
+        self.grade(self.WRITE, deliverable="deliverables/other.md")
+        self.grade(self.WRITE)
+        self.assertTrue(depth.status(self.run)["depth_fix"]["round"])
+        self.grade(self.WRITE, deliverable="deliverables/other.md")
+        self.assertTrue(depth.status(self.run)["depth_fix"]["round"])
+
+    def test_r3_a_premise_row_verify_batches_never_batches_blocks_nothing(self):  # the reviewer's probe_inference.py
+        cons, (th, _, _) = fx.seed_cards(self.run, ("else", "defer", "anomaly"))
+        for n in (1, 2, 3):
+            fx.seed_done(self.run, "judge", {"mode": "depth-rank", "key": f"depth-rank:{n}"})
+
+        def files(j):
+            r = fx.row(f"{j}-001", *fx.SCREEN_ROWS["drywood"], "screen", typ="INFERENCE")
+            bad = fx.row(f"{j}-002", "a quote not in the snapshot", 1, "x", "this quote is nowhere in the source", "s")
+            return {f"evidence/{j}.jsonl": json.dumps(r) + "\n" + json.dumps(bad) + "\n"}
+        j = fx.seed_done(self.run, "collect", {"question": "screen", "key": f"screen:{th}:a", "card": th, "group": "a"},
+                         files)
+        merge.merge(self.run)
+        led = dio.ledger(self.run)
+        self.assertEqual((led[f"{j}-001"]["type"], dio.usable(led, f"{j}-002")), ("INFERENCE", False))
+        fx.seed_chain(self.run, cons, th, deltas=[fx.delta("d1", th, rows=(f"{j}-001", f"{j}-002", "c02-003"))])
+        self.assertEqual(jobs.verify_batches(self.run, extra=[f"{j}-001", f"{j}-002"]), [])
+        self.assertEqual(depth.premise_unsent(self.run), [])
+        with mock.patch.object(depth, "settled", lambda *a, **k: True):
+            self.assertEqual(depth.ready(self.run, "redteam"), "")
+
+    def test_r4_a_pending_writer_picks_up_the_not_consumed_line_before_it_launches(self):
+        w = jobs.new_job(self.run, "write", {"deliverable": "deliverables/memo.md", "fix_list": ["x"],
+                                             "key": "write:1"})
+        self.assertEqual(dio.spec(self.run, w)["fix_list"], ["x"])  # consumption pending: no depth line yet
+        fx.seed_failed(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"})
+        fx.seed_done(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:1"})
+        fx.seed_failed(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam:retry:2"})
+        self.assertIn(w, jobs.launchable(self.run)["launch"])  # not-consumed: an owner run writes
+        want = ["x", depth.NOT_CONSUMED_FIX]
+        self.assertEqual(dio.spec(self.run, w)["fix_list"], want)
+        raw = (self.run / "jobs" / f"{w}.json").read_bytes()
+        jobs.launchable(self.run)
+        self.assertEqual((self.run / "jobs" / f"{w}.json").read_bytes(), raw)  # idempotent: no rewrite
 
 if __name__ == "__main__":
     unittest.main()

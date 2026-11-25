@@ -296,14 +296,17 @@ def settled(run, step, keys, memo=None):
 def premise_unsent(run, keys=None):
     """The deltas' premise rows that have no supported or partial verdict and that no verify job holds or held: gate
     condition (e) needs a verdict on each, so they go to `jobs.py verify-batches RUN --ids` right after the chain.
-    Internal rows are left out (only intake.py check verifies them, and verify-batches never batches them)."""
+    Rows verify-batches never batches are left out, as jobs.verify_batches' wanted() leaves them out: internal rows
+    (only intake.py check verifies them), INFERENCE rows, rows whose quote failed, and unusable rows. Gate (e) fails
+    on such a row anyway; it never waits for a verdict that cannot come."""
     run = run_dir(run)
     led = dio.ledger(run)
     seen, misses = jobs.verify_history(run)
     seen |= {c for c, n in misses.items() if n >= 2}
     return sorted({r for x in depth_gate.deltas(run, keys) for r in x.get("premise_rows") or []
                    if isinstance(r, str) and r in led and not dio.verified(led, r) and r not in seen
-                   and not is_internal(led[r].get("url"))})
+                   and not is_internal(led[r].get("url")) and led[r].get("type") != "INFERENCE"
+                   and str(led[r].get("quote_ok")) != "False" and dio.usable(led, r)})
 
 
 def ready(run, step, keys=None):
@@ -411,32 +414,43 @@ def write_hold(run, keys=None):
     return ""
 
 
+MEMO = "deliverables/memo.md"
+
+
 def depth_fix(run):
-    """R2, §7.1: grade failures with item depth get exactly one fix round; after it the memo ships and Residue says so.
-    Read from this run's done grade jobs in order. round: the latest grade has critical depth failures and no earlier
-    grade had any (route them into the one fix round). ship: an earlier grade had them too, and the latest grade's
-    other critical failures are none (ship with residue). residue: the latest grade's depth failures after the round."""
+    """R2, §7.1 (conductor ruling): how the memo grade's critical depth failures are routed. Read from this run's done
+    grade jobs of the memo (deliverable deliverables/memo.md, the default), in order.
+    - unfixable (zero credits, a void or unsettled stage): never a fix round; straight to residue.
+    - writing: exactly one fix round. round is true when the latest grade has one and no earlier grade had one;
+      after that round they go to residue.
+    ship: the latest grade's critical failures are all depth ones and none of them gets a round (ship with residue)."""
     run = run_dir(run)
     grades = []
     for j, s in sorted(own_specs(run, strict=False).items(), key=lambda x: (len(x[0]), x[0])):
-        if s.get("type") == "grade" and jobs.is_done(run, j):
+        if s.get("type") == "grade" and (s.get("deliverable") or MEMO) == MEMO and jobs.is_done(run, j):
             g = dio.load_dict(run / "verification" / f"{j}.grade.json")
             grades.append([f for f in g.get("failures") or []
                            if isinstance(f, dict) and f.get("severity") == "critical"])
-    deps = [f for f in grades[-1] if f.get("item") == "depth"] if grades else []
+    latest = grades[-1] if grades else []
+    deps = [f for f in latest if f.get("item") == "depth"]
     if not deps:
         return {"round": False, "ship": False, "residue": []}
-    if not any(f.get("item") == "depth" for g in grades[:-1] for f in g):
-        return {"round": True, "ship": False, "residue": []}
-    return {"round": False, "ship": len(deps) == len(grades[-1]),
-            "residue": [f"depth check failed after its one fix round ({f.get('kind')}): {f.get('note')}" for f in deps]}
+    writing = [f for f in deps if f.get("kind") == "writing"]
+    had_round = any(f.get("item") == "depth" and f.get("kind") == "writing" for g in grades[:-1] for f in g)
+    rnd = bool(writing) and not had_round
+    residue = [f"depth check failed, unfixable (no fix round): {f.get('note')}"
+               for f in deps if f.get("kind") != "writing"]
+    if had_round:
+        residue += [f"depth check failed after its one fix round (writing): {f.get('note')}" for f in writing]
+    return {"round": rnd, "ship": not rnd and len(deps) == len(latest), "residue": residue}
 
 
 def promoted_sweep(run, sw, keys):
     """The promoted card's second sweep (blueprint R2: a promoted card gets its second sweep): the job keyed
-    sweep2:<card>, created here when it does not exist yet; None when swap promoted no card."""
+    sweep2:<card>, created here when it does not exist yet; None when swap promoted no card, and in a decision run,
+    which has no sweeps (s_sweep2): there the promotion stands on the other failure rules alone."""
     cid = sw.get("promoted")
-    if not cid:
+    if not cid or not dio.is_discovery(run):
         return None
     if f"sweep2:{cid}" in keys:
         return keys[f"sweep2:{cid}"]
