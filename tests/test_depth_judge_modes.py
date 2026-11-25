@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import depth
 import depth_cards
 import depth_fixture as fx
 import depth_io as dio
@@ -322,26 +323,226 @@ class PredictRefereeRedteamTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("each major needs rank", why)
 
-    def test_the_depth_red_team_writes_its_three_lines(self):  # R2 step-3 lines
-        good = {"headline": {"probability": 55, "line": "55% that commercial entry meets the win condition"},
-                "power": [{"line": "n=5 pilot accounts cannot separate go from no-go", "separates": False}],
-                "measured": [{"cited": "c02-003", "line": "measured: analysts / survey / metro firms / none / 40",
-                              "mismatch": False}],
-                "majors": [{"target": "d1", "claim": "drywood growth is one survey", "rows": ["c02-003"]}]}
+    RT_ANALYSIS = ("# Analysis\n\n## Answer\nGrow drywood work first: drywood treatments grew 12% [c02-003], while "
+                   "commercial work\nis 2.5 to 4.0 million a year [c01-001, c02-002].\n\n## Evidence\n"
+                   "- Commercial buyers in the metro pay on normal 30-day terms [c02-001].\n")
+    RT_USED = {"c02-003": "Grow drywood work first: drywood treatments grew 12%, while commercial work is 2.5 to 4.0 "
+                          "million a year.",
+               "c01-001": "drywood treatments grew 12% [c02-003], while commercial work is 2.5 to 4.0 million a year "
+                          "[c01-001, c02-002]",
+               "c02-002": "while commercial work is 2.5 to 4.0 million a year",
+               "c02-001": "- Commercial buyers in the metro pay on normal 30-day terms [c02-001]."}
 
-        def files(body):
-            return lambda j: {f"analysis/{j}.redteam.md": "# Red team", f"depth/redteam/{j}.json": body}
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "redteam"}, files(good))
+    def red_team(self, body, key, analysis=True, result=None, inputs=None):
+        """A depth-redteam job as depth.py s_redteam specs it, its analysis seeded first: (job, ok, why)."""
+        target = (f"analysis/{fx.seed_a01(self.run, self.RT_ANALYSIS)}.md" if analysis is True
+                  else analysis or "analysis/a99.md")
+        spec = {"mode": "depth-redteam", "key": key,
+                "inputs": ["depth/chain.json", "depth/delta.json", target] if inputs is None else inputs}
+        body = body(target) if callable(body) else body
+        return fx.finish(self.run, "redteam", spec,
+                         lambda j: {f"analysis/{j}.redteam.md": "# Red team", f"depth/redteam/{j}.json": body},
+                         result=result)
+
+    def rt_body(self, target, **over):
+        measured = [{"cited": c, "line": "measured: analysts / survey / metro firms / none / 40", "used": u,
+                     "mismatch": False} for c, u in self.RT_USED.items()]
+        return {"read": ["depth/chain.json", "depth/delta.json", target], "deltas": ["d1"],
+                "quotes": ["Grow drywood work first: drywood treatments grew 12%, while commercial work",
+                           "Commercial buyers in the metro pay on normal 30-day terms"],
+                "headline": {"probability": 55, "line": "55% that commercial entry meets the win condition"},
+                "power": [{"line": "n=5 pilot accounts cannot separate go from no-go", "separates": False}],
+                "measured": measured,
+                "majors": [{"target": "d1", "claim": "drywood growth is one survey", "rows": ["c02-003"]}], **over}
+
+    def test_the_depth_red_team_writes_its_three_lines(self):  # R2 step-3 lines
+        _, ok, why = self.red_team(self.rt_body, "redteam")
         self.assertTrue(ok, why)
-        bad = {**good, "measured": [{"cited": "c02-003", "line": "measured: analysts", "mismatch": True}]}
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "rt2"}, files(bad))
+        line = lambda t: {**self.rt_body(t), "measured": [  # noqa: E731
+            {**self.rt_body(t)["measured"][0], "line": "measured: analysts"}]}
+        _, ok, why = self.red_team(line, "rt2")
         self.assertIn("measured: role / task / population / model / n", why)
-        bad = {**good, "headline": {"probability": 155, "line": "155%"}}
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "rt3"}, files(bad))
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, headline={"probability": 155, "line": "155%"}), "rt3")
         self.assertIn('"headline": {"probability"', why)
-        bad = {**good, "majors": [{"target": "d1", "claim": "x", "rows": [None]}]}
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "rt4"}, files(bad))
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, majors=[{"target": "d1", "claim": "x", "rows": [None]}]),
+                                   "rt4")
         self.assertIn("majors lists each finding", why)
+
+    def test_a_red_team_that_did_not_read_the_analysis_is_refused(self):  # D9 diagnosis: fail closed
+        for key, read in (("rt-no-a", ["depth/chain.json", "depth/delta.json"]), ("rt-none", None),
+                          ("rt-str", "everything")):
+            _, ok, why = self.red_team(lambda t, read=read: {**self.rt_body(t), "read": read}, key)
+            self.assertFalse(ok, key)
+            self.assertIn('"read"', why)
+            self.assertIn("blocked", why)
+        _, ok, why = self.red_team(lambda t: {**self.rt_body(t), "read": [t, "depth/chain.json"]}, "rt-no-delta")
+        self.assertIn("missing depth/delta.json", why)
+        # a read named as RUN/... or as an absolute path is the same file
+        _, ok, why = self.red_team(lambda t: {**self.rt_body(t), "read": [
+            "RUN/depth/chain.json", str(self.run / "depth" / "delta.json"), f"RUN/{t}"]}, "rt-paths")
+        self.assertTrue(ok, why)
+
+    def test_a_red_team_whose_analysis_is_missing_must_end_blocked(self):
+        _, ok, why = self.red_team(self.rt_body, "rt-missing", analysis="analysis/a99.md")
+        self.assertFalse(ok)
+        self.assertIn("analysis/a99.md does not exist", why)
+        self.assertIn('"status": "blocked"', why)
+        jid, ok, why = self.red_team(self.rt_body, "rt-blocked", analysis="analysis/a99.md",
+                                     result={"status": "blocked", "routes": ["analysis/a99.md: missing"]})
+        self.assertTrue(ok, why)
+        self.assertEqual(dio.job_state(self.run, jid), "blocked")
+
+    def test_a_spec_without_an_analysis_falls_back_to_the_latest_one(self):
+        target = f"analysis/{fx.seed_a01(self.run, self.RT_ANALYSIS)}.md"
+        _, ok, why = self.red_team(lambda t: {**self.rt_body(target), "read": ["depth/chain.json"]}, "rt-fb",
+                                   analysis=target, inputs=["depth/chain.json"])
+        self.assertFalse(ok)
+        self.assertIn(f"missing {target}", why)
+        _, ok, why = self.red_team(lambda t: self.rt_body(target), "rt-fb2", analysis=target, inputs=[])
+        self.assertTrue(ok, why)
+
+    def test_every_row_the_analysis_cites_gets_a_measured_entry(self):
+        drop = lambda t: {**self.rt_body(t), "measured": [  # noqa: E731
+            m for m in self.rt_body(t)["measured"] if m["cited"] != "c02-002"]}
+        _, ok, why = self.red_team(drop, "rt-cover")
+        self.assertFalse(ok)
+        self.assertIn("missing c02-002", why)
+
+    def test_used_must_be_the_sentence_that_cites_the_row(self):
+        def used(rid, text):
+            return lambda t: {**self.rt_body(t), "measured": [
+                {**m, "used": text} if m["cited"] == rid else m for m in self.rt_body(t)["measured"]]}
+        for key, rid, text in (
+                ("rt-u1", "c02-001", "Grow drywood work first"),  # in the analysis, but not where c02-001 is cited
+                ("rt-u2", "c02-003", "drywood treatments grew 12% a year in the metro"),  # a paraphrase
+                ("rt-u3", "c02-003", "12%"),  # too short to be the sentence
+                ("rt-u4", "c02-003", None), ("rt-u5", "c02-003", "")):
+            _, ok, why = self.red_team(used(rid, text), key)
+            self.assertFalse(ok, key)
+            self.assertIn('"used"', why, key)
+            self.assertIn(rid, why, key)
+        _, ok, why = self.red_team(used("c02-003", ["drywood"]), "rt-u6")
+        self.assertFalse(ok)
+        self.assertIn("used", why)
+        # curly quotes, dashes and markdown emphasis are no difference
+        _, ok, why = self.red_team(used("c02-001", "Commercial buyers in the metro pay on *normal* 30-day terms"),
+                                   "rt-u7")
+        self.assertTrue(ok, why)
+        # an elided quote: parts copied exactly, in order, within the citing paragraph (review M1)
+        for key, text in (("rt-u8", "Grow drywood work first ... while commercial work is 2.5 to 4.0 million"),
+                          ("rt-u9", "Grow drywood work first\u2026 drywood treatments grew 12%")):
+            _, ok, why = self.red_team(used("c02-003", text), key)
+            self.assertTrue(ok, (key, why))
+        for key, text in (("rt-u10", "while commercial work is 2.5 ... Grow drywood work first"),  # out of order
+                          ("rt-u11", "Grow drywood work first ... 12%")):  # a part under three words
+            _, ok, why = self.red_team(used("c02-003", text), key)
+            self.assertFalse(ok, key)
+
+    def test_the_red_team_proves_it_read_the_chain_and_the_analysis_text(self):  # review C1(b), M6
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, deltas=[]), "rt-d1")
+        self.assertIn('"deltas"', why)
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, quotes=None), "rt-q1")
+        self.assertIn('"quotes"', why)
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, quotes=["Grow drywood work first: drywood treatments "
+                                                                     "grew 12%, while commercial work"]), "rt-q2")
+        self.assertIn('"quotes"', why)  # one quote is not two
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, quotes=[
+            "Commercial buyers in the metro pay on normal 30-day terms",
+            "Commercial buyers in the metro pay on normal 30-day terms"]), "rt-q3")
+        self.assertIn("answer section", why)  # none from the answer section
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, quotes=[
+            "Grow drywood work first: drywood treatments grew 12%, while commercial work",
+            "Commercial buyers everywhere pay on normal 30-day terms always"]), "rt-q4")
+        self.assertIn("not found", why)  # a paraphrase
+        _, ok, why = self.red_team(lambda t: self.rt_body(t, quotes=["Grow drywood work first", "drywood treatments"]),
+                                   "rt-q5")
+        self.assertIn("8 words", why)
+
+    def test_a_missing_input_other_than_the_analysis_also_ends_blocked(self):
+        (self.run / "depth" / "delta.json").unlink()
+        _, ok, why = self.red_team(self.rt_body, "rt-nodelta")
+        self.assertFalse(ok)
+        self.assertIn("depth/delta.json does not exist", why)
+        self.assertIn('"status": "blocked"', why)
+
+
+REAL = Path(__file__).resolve().parent / "fixtures" / "depth" / "analyses"
+
+
+class RealCitationFormsTest(unittest.TestCase):
+    """Review C1: real analyses cite rows in parentheses, bare and as ranges, not in brackets. Copies of the M2
+    termite a01 and the superhuman a01 (never written in place)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        self.cons, (self.th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, self.cons, self.th)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def analysis(self, name):
+        text = (REAL / name).read_text()
+        return f"analysis/{fx.seed_a01(self.run, text)}.md", text
+
+    def test_the_scan_finds_parenthesized_bare_and_range_citations(self):
+        m2 = (REAL / "m2-termite-a01.md").read_text()
+        rows = depth_cards.cited_rows(m2)
+        self.assertEqual(dio.cited_in_text(m2), set())  # the bracket-only scan saw none of them
+        self.assertGreater(len(rows), 100)
+        for r in ("c07-008", "calc-038", "c35-001", "c35-019", "calc-097", "calc-108"):
+            self.assertIn(r, rows)
+        ans = depth_cards.answer_rows(m2)
+        self.assertIn("calc-038", ans)
+        self.assertNotIn("c15-001", ans)  # cited above the answer section, not in it
+        sh = (REAL / "discovery-a01.md").read_text()
+        self.assertGreater(len(depth_cards.cited_rows(sh)), 100)
+        self.assertIn("calc-025", depth_cards.cited_rows(sh))  # "calc-001 to calc-025"
+        self.assertTrue(depth_cards.answer_rows(sh))
+        self.assertEqual(depth_cards.cited_rows("see [c01-002, c02-003] and (r01-001 to r01-003); covid-19, x1-2"),
+                         ["c01-002", "c02-003", "r01-001", "r01-003"])
+
+    def body(self, target, text, rows):
+        units = {r: depth_cards.citing_units(text, r)[0] for r in rows}
+        sec = depth_cards.answer_section(text)
+        sents = [s for s in (" ".join(x.split()) for x in sec.split(". ")) if len(s.split()) >= 10]
+        return {"read": ["depth/chain.json", "depth/delta.json", target], "deltas": ["d1"],
+                "quotes": [sents[0], sents[1]],
+                "headline": {"probability": 60, "line": "60%; the staged entry meets the contribution rule"},
+                "power": [], "majors": [],
+                "measured": [{"cited": r, "line": "measured: buyers / spend / metro firms / census / 40", "used": u,
+                              "mismatch": False} for r, u in units.items()]}
+
+    def finish(self, key, body):
+        return fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": key, "inputs": [
+            "depth/chain.json", "depth/delta.json", body["read"][2]]},
+            lambda j: {f"analysis/{j}.redteam.md": "# Red team", f"depth/redteam/{j}.json": body})
+
+    def test_a_blind_red_team_is_refused_on_a_real_analysis(self):
+        for name in ("m2-termite-a01.md", "discovery-a01.md"):
+            target, text = self.analysis(name)
+            blind = {**self.body(target, text, []), "measured": []}
+            _, ok, why = self.finish(f"blind-{name}", blind)
+            self.assertFalse(ok, name)
+            self.assertIn("measured needs an entry for every row the answer section", why)
+
+    def test_a_red_team_that_read_a_real_analysis_passes_with_a_bounded_coverage(self):  # review I5
+        target, text = self.analysis("m2-termite-a01.md")
+        must = depth_cards.answer_rows(text)
+        rest = [r for r in depth_cards.cited_rows(text) if r not in must]
+        need = depth_cards.REDTEAM_MIN
+        _, ok, why = self.finish("rt-real-1", self.body(target, text, must + rest[:need - len(must) - 1]))
+        self.assertFalse(ok)
+        self.assertIn(f"at least {need}", why)
+        self.assertIn("depth.py redteam-inventory", why)
+        jid, ok, why = self.finish("rt-real-2", self.body(target, text, must + rest[:need - len(must)]))
+        self.assertTrue(ok, why)
+        inv = depth.redteam_inventory(self.run, jid)
+        self.assertEqual((inv["analysis"], inv["answer_rows"], inv["min_entries"]), (target, must, need))
+        self.assertNotIn("units", json.dumps(inv))  # IDs only: the sentences still need a read of the analysis
+        with self.assertRaises(ValueError):  # a job that is not a depth red team
+            depth.redteam_inventory(self.run, dio.keyed(self.run)["analyze:depth"])
 
 
 class SweepTest(unittest.TestCase):

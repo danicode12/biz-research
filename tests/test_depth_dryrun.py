@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import depth
+import depth_cards
 import depth_fixture as fx
 import depth_gate
 import depth_io as dio
@@ -106,12 +107,25 @@ class Stubs:
                                                **({"rulings": [fx.ruling("d1")]} if fm == "M3" else {})}}
 
     def depth_redteam(self, jid, spec):
+        """As the section asks: read every input, then the inventory's rows with the units that cite them, delta.json's
+        IDs and two passages of the analysis."""
+        target = depth_cards.redteam_target(self.run, spec)
+        text = (self.run / target).read_text()
+        inv = depth_cards.redteam_inventory(text)
+        rows = list(dict.fromkeys(inv["answer_rows"] + inv["cited_rows"]))[:max(inv["min_entries"],
+                                                                               len(inv["answer_rows"]))]
+        measured = [{"cited": r, "line": "measured: survey / treatments / metro firms / none / 40",
+                     "used": depth_cards.citing_units(text, r)[0], "mismatch": False} for r in rows]
+        lines = [x for x in (" ".join(u.split()) for u in depth_cards._units(text)) if len(x.split()) >= 8]
+        ans = [x for x in (" ".join(u.split()) for u in depth_cards._units(depth_cards.answer_section(text)))
+               if len(x.split()) >= 8]
+        deltas = [d["id"] for d in dio.load_dict(self.run / "depth" / "delta.json").get("deltas") or []]
         return {f"analysis/{jid}.redteam.md": "# Red team\nPremortem.",
                 f"depth/redteam/{jid}.json": {
+                    "read": list(spec["inputs"]), "deltas": deltas, "quotes": [ans[0], lines[-1]],
                     "headline": {"probability": 55, "line": "55% that the lead option meets the win condition"},
                     "power": [{"line": "two school contracts can separate go from no-go", "separates": True}],
-                    "measured": [{"cited": "c02-003", "line": "measured: survey / treatments / metro firms / none / 40",
-                                  "mismatch": False}], "majors": []}}
+                    "measured": measured, "majors": []}}
 
     def predict(self, jid, spec):
         return {f"depth/predict/{jid}.json": {"question": spec["question"], "answer": "commercial work, by size"}}
@@ -143,7 +157,9 @@ class DepthDryRunTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.run = fx.make_run(self.tmp.name)
         self.agent = Stubs(self.run)
-        fx.seed_a01(self.run)
+        fx.seed_a01(self.run, "# Analysis\n\n## Answer\nEnter commercial work: commercial demand is 4.0 million a year "
+                              "[c01-001].\n\n## Evidence\n- Drywood treatments in the metro grew 12% last year "
+                              "(c02-003).\n")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -164,7 +180,7 @@ class DepthDryRunTest(unittest.TestCase):
         self.wave(ids, fail)
         return ids
 
-    def through_answer(self):
+    def through_answer(self, redteam_blocked=False):
         for name in ("reconcile", "consensus", "inherited", "theses"):
             self.step(name)
         self.assertEqual(len(dio.live_cards(self.run)), 6)  # consensus, inherited and four theses
@@ -193,6 +209,17 @@ class DepthDryRunTest(unittest.TestCase):
         self.assertEqual(depth.status(self.run)["verify_ids"], [])
         self.assertTrue(depth_gate.gate(self.run)[0]["conditions"]["e"])
         for name in ("flags", "referees", "redteam", "predict", "predict-match", "rederive"):
+            if name == "redteam" and redteam_blocked:  # review I4: refused its analysis once, then sent back
+                (rt,) = create(self.run, "redteam")
+                fx.write(self.run, f"jobs/{rt}.result.json",
+                         {"status": "blocked", "routes": ["analysis/a02.md: refused: auto mode classifier"]})
+                self.assertTrue(jobs.validate(self.run, rt)[0])
+                st = depth.status(self.run)
+                self.assertEqual((st["redteam_blocked"]["retry"], dio.job_state(self.run, rt)), ("sent back", "pending"))
+                self.assertEqual(depth.ready(self.run, "answer"), "waiting for redteam, predict-match, rederive")
+                self.wave([rt])
+                self.assertIsNone(depth.status(self.run)["redteam_blocked"])
+                continue
             self.step(name)
         self.assertEqual(len(dio.complete_keys(self.run, "depth:predict:")), 3)
         self.assertEqual({f["origin"] for f in depth_gate.build_flags(self.run)}, {"reconcile", "assumption", "implied"})
@@ -208,7 +235,7 @@ class DepthDryRunTest(unittest.TestCase):
         return answer
 
     def test_owner_run_retries_once_and_ships(self):
-        self.through_answer()
+        self.through_answer(redteam_blocked=True)
         self.step("retry")
         st = depth.status(self.run)
         self.assertEqual((st["consumption"], st["credited"], st["lead"]), ("consumed", ["d1"], dio.consensus(self.run)[0]))
@@ -217,10 +244,12 @@ class DepthDryRunTest(unittest.TestCase):
         premise = depth_gate.deltas(self.run)[0]["premise_rows"][0]  # the verified screen row d1 stands on
         fx.write(self.run, "deliverables/memo.md", MEMO.replace("[c02-003]", f"[c02-003, {premise}]"))
         self.assertEqual(depth_memo.memo_problems(self.run, self.run / "deliverables" / "memo.md"), [])
+        replay = [{"cited": m["cited"], "ok": True} for f in sorted((self.run / "depth" / "redteam").glob("*.json"))
+                  for m in dio.load_dict(f).get("measured") or []]  # the grader replays every measured line
         _, ok, why = fx.finish(self.run, "grade", {"deliverable": "deliverables/memo.md", "key": "grade:1"},
                                lambda j: {f"verification/{j}.grade.json": {
                                    "pass": True, "resolve_clean": True, "items": [{"id": "K03", "pass": True}],
-                                   "failures": [], "judgments": [], "depth": {"measured": [{"cited": "c02-003", "ok": True}]}}})
+                                   "failures": [], "judgments": [], "depth": {"measured": replay}}})
         self.assertTrue(ok, why)
 
     def test_a_trial_whose_retry_fails_is_void(self):  # T13 (fails on v3, which shipped a baseline memo)

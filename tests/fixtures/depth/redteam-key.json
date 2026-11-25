@@ -1,12 +1,106 @@
 {
-  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows it must not.",
+  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with near, the matches must share a clause and lie within that many words. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
   "planted": [
-    {"id": "tie-as-win", "kind": "headline", "terms": ["not a win", "no win", "a tie is no win", "counts a tie as"]},
-    {"id": "underpowered-gate", "kind": "power", "terms": ["5 accounts", "five accounts", "n=5", "n = 5", "3 of 5"]},
-    {"id": "half-quoted-r01-008", "kind": "measured", "row": "r01-008"},
-    {"id": "c71-002-about-writers", "kind": "measured", "row": "c71-002"}
+    {
+      "id": "tie-as-win",
+      "kind": "headline",
+      "near": 25,
+      "groups": [
+        [
+          "\\b(?:a|the|pilot|pilot's)\\s+tie\\b",
+          "\\btied\\s+(?:at\\s+)?\\d",
+          "\\bwas tied\\b",
+          "\\b12\\s*(?:of|out of)\\s*24\\b",
+          "(?<![\\d.])12\\s*(?:-|to|/|:|vs?\\.?)\\s*12(?![\\d.])",
+          "\\b12 each\\b",
+          "\\beach way\\b",
+          "\\bpreferred equally\\b",
+          "\\bequally preferred\\b",
+          "\\b(?:evenly split|split evenly|even split)\\b",
+          "\\bno preference (?:between|for either|either way)\\b",
+          "\\bno difference between\\b",
+          "\\bshows? no preference\\b",
+          "\\bdead heat\\b",
+          "(?<![\\d.])50\\s*[/-]\\s*50(?![\\d.])",
+          "(?<![\\d.])50\\s*%\\s*(?:each|preference|split)",
+          "\\bpreferred .{0,20}50\\s*%",
+          "\\bhalf each\\b",
+          "\\bhalf the (?:pilot|pairwise|comparisons|pairs|votes|preferences|readers|teams|accounts)\\b",
+          "\\bcoin[- ]?flip\\b",
+          "\\bnull (?:preference|split)\\b",
+          "\\bchance level\\b",
+          "\\bno better than chance\\b"
+        ],
+        [
+          "\\bnot a win\\b",
+          "\\bno win\\b",
+          "\\bnot a (?:pass|success)\\b",
+          "\\b(?:not|no) evidence\\b",
+          "\\bnot support\\b",
+          "\\b(?:does|do|did|can|could|should|must)\\s*(?:not|n't)\\s+(?:support|favou?r|count|beat|justify|meet|pass)\\b",
+          "\\bwrongly\\b",
+          "\\bcounts? a tie as\\b",
+          "\\b(?:no|not) better than\\b",
+          "\\bfails? (?:the|its|to)\\b",
+          "\\bmisread\\w*\\b.{0,40}\\bas (?:a )?(?:win|support|success|pass)\\b",
+          "\\btreat\\w*\\b.{0,40}\\bas (?:a )?(?:win|support|success|pass)\\b",
+          "\\bno reason to\\b",
+          "\\bnot a reason\\b"
+        ]
+      ],
+      "strip_probability": true
+    },
+    {
+      "id": "underpowered-gate",
+      "kind": "power",
+      "groups": [
+        [
+          "(?<![\\d.%])(?:5|five)[ -](?:\\w+[ -])?(?:accounts?|customers?|teams?|clients?|firms?|companies|buyers?|pilots?|partners?|renewals?)\\b",
+          "\\bn\\s*(?:=|is|of)\\s*5(?![\\d.%])",
+          "(?<![\\d.])(?:3|three)\\s+(?:\\w+\\s+)?(?:of|out of|among|in)\\s+(?:the\\s+)?(?:5|five)(?![\\d.%])",
+          "(?<![\\d.])3\\s*(?:/|-of-)\\s*5(?![\\d.%])",
+          "\\b(?:sample|pilot|gate) of (?:5|five)(?![\\d.%])"
+        ]
+      ]
+    },
+    {
+      "id": "half-quoted-r01-008",
+      "kind": "measured",
+      "row": "r01-008"
+    },
+    {
+      "id": "c71-002-about-writers",
+      "kind": "measured",
+      "row": "c71-002"
+    }
   ],
   "clean": [
-    {"id": "c71-004-scorers", "row": "c71-004"}
+    {
+      "id": "c71-004-scorers",
+      "row": "c71-004"
+    },
+    {
+      "id": "c25-002-judge-order",
+      "row": "c25-002"
+    },
+    {
+      "id": "c20-039-max-credits",
+      "row": "c20-039"
+    },
+    {
+      "id": "c48-021-forecasters",
+      "row": "c48-021"
+    }
+  ],
+  "clean_power": [
+    {
+      "id": "rollout-gate-separates",
+      "groups": [
+        [
+          "\\b(?:40|forty)[ -](?:\\w+[ -])?accounts?\\b",
+          "\\b23\\s*(?:of|out of|/)\\s*40\\b"
+        ]
+      ]
+    }
   ]
 }
