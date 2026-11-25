@@ -541,6 +541,8 @@ class RealCitationFormsTest(unittest.TestCase):
         inv = depth.redteam_inventory(self.run, jid)
         self.assertEqual((inv["analysis"], inv["answer_rows"], inv["min_entries"]), (target, must, need))
         self.assertNotIn("units", json.dumps(inv))  # IDs only: the sentences still need a read of the analysis
+        with self.assertRaises(ValueError):  # a job that is not a depth red team
+            depth.redteam_inventory(self.run, dio.keyed(self.run)["analyze:depth"])
 
 
 class SweepTest(unittest.TestCase):

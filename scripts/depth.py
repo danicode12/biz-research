@@ -604,6 +604,8 @@ def redteam_inventory(run, jid):
     those of its answer section, and the measured entries owed. Row IDs only, never the analysis's text: the `used`
     and `quotes` fields still need a read of the analysis."""
     run = run_dir(run)
+    if jid not in jobs.all_ids(run) or dio.spec(run, jid).get("mode") != "depth-redteam":
+        raise ValueError(f"{jid} is not a depth-redteam job of this run")
     target = depth_cards.redteam_target(run, {**dio.spec(run, jid), "id": jid})
     if not target or not (run / target).is_file():
         raise ValueError(f"{target or 'analysis/a<n>.md'} does not exist: the red team ends blocked")
