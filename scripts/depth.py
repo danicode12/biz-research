@@ -6,11 +6,13 @@ the jobs it prints (references/engine.md §4.1b) and the existing wave loop runs
   depth.py packs RUN                    write the named packs to depth/packs/
   depth.py check RUN <card>             a card's problems, and the slot rule for the slot card
   depth.py memo RUN <memo.md>           the memo problems the grader must fail (exit 1 when any)
+  depth.py preflight RUN --typed ...    refuse to start or resume a depth run that cannot run safely (exit 1)
 """
 import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,7 +22,7 @@ import depth_io as dio
 import depth_memo
 import depth_rank
 import jobs
-from common import is_internal, own_specs, run_dir
+from common import SKILL_DIR, flags, is_internal, log_since_carry, own_specs, plan_flags, run_dir
 
 BUDGET = {"searches": 15, "fetched": 15}  # jobs.new_job zeroes Firecrawl and adds its hint under **Firecrawl:** off
 SMALL = {"searches": 10, "fetched": 10}
@@ -536,6 +538,51 @@ def check_card(run, cid):
     return out
 
 
+TYPED_NEEDED = ("researcher", "verifier", "writer", "grader", "gap-finder", "pilot-reviewer", "estimator", "analyst",
+                "red-teamer", "judge", "strategist")
+
+
+def git_tag():
+    """The tag the skill checkout sits exactly on, or ''."""
+    r = subprocess.run(["git", "-C", str(SKILL_DIR), "describe", "--tags", "--exact-match"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def edited_flags(run):
+    """The plan flags that differ from what the latest approval (after the latest carry line) logged: {flag: (approved,
+    now)}. {} before any approval, or when PLAN.md's flag lines still say what the owner approved."""
+    import status
+    entries = [e for e in log_since_carry(run) if e.get("event") == "approval"]
+    if not entries:
+        return {}
+    was, now = status.approved_flags(run), plan_flags(run)
+    return {k: (was.get(k), now.get(k)) for k in sorted(set(was) | set(now)) if was.get(k) != now.get(k)}
+
+
+def preflight(run, typed, session_model=None, tag=None):
+    """§7.1 preflight, before the lock at §1 step 1 and at §5 step 0: a plan flag edited after the approval (any run);
+    then, in a depth run, preflight.py's refusals (a confidential item; a Fable session without opt-in), every role
+    typed (an untyped analyst or judge would have web tools), Question types set, Firecrawl off, and the skill checkout
+    on the tag STATUS records. [] means go."""
+    import preflight as plan_a
+    run = run_dir(run)
+    out = [f"PLAN.md's {k} line changed after the approval (approved {was!r}, now {now!r}): ask the owner to approve "
+           "the plan again (status.py log RUN approval), or restore the line" for k, (was, now) in edited_flags(run).items()]
+    if not dio.depth_on(run):
+        return out
+    out += list(plan_a.check(run, session_model)["problems"])
+    out += [f"agent type biz-research:{r} is not listed: the depth stage never runs it untyped" for r in TYPED_NEEDED
+            if r not in typed]
+    if not dio.question_types(run):
+        out.append("PLAN.md has no Question types line: the bars depend on it")
+    if flags(run).get("firecrawl") != "off":
+        out.append("PLAN.md needs **Firecrawl:** off: this build never uses Firecrawl")
+    if tag and (have := git_tag()) != tag:
+        out.append(f"the skill checkout {SKILL_DIR} is at {have or 'an untagged commit'}, not {tag}: restore it with "
+                   f"`git -C {SKILL_DIR} checkout {tag}`")
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -551,6 +598,11 @@ def main(argv=None):
     mm = sub.add_parser("memo")
     mm.add_argument("run")
     mm.add_argument("memo")
+    pf = sub.add_parser("preflight")
+    pf.add_argument("run")
+    pf.add_argument("--typed", nargs="*", default=[], metavar="ROLE")
+    pf.add_argument("--session-model", help="this session's model ID (a Fable session stops unless PLAN.md opts in)")
+    pf.add_argument("--tag", help="the git tag STATUS records for this build")
     a = ap.parse_args(argv)
     if a.cmd == "status":
         try:
@@ -576,6 +628,10 @@ def main(argv=None):
             sys.exit(f"memo not found: {a.memo}")
         probs = depth_memo.memo_problems(a.run, memo)
         print(json.dumps({"problems": probs}, indent=2, ensure_ascii=False))
+        sys.exit(1 if probs else 0)
+    elif a.cmd == "preflight":
+        probs = preflight(a.run, a.typed, a.session_model, a.tag)
+        print(json.dumps({"go": not probs, "problems": probs}, indent=2))
         sys.exit(1 if probs else 0)
 
 
