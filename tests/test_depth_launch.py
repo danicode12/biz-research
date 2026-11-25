@@ -46,6 +46,28 @@ class MarkLaunchTest(unittest.TestCase):
             w = jobs.new_job(run, "write", {"deliverable": "deliverables/memo.md"})
             self.assertNotIn("depth", launch(run, [w])[w])
 
+    def test_a_no_flag_run_ignores_a_depth_named_mode_on_a_collect_job(self):
+        """jobs.admit copies a gap-finder proposal's mode unvalidated: a baseline run must stay byte-for-byte baseline."""
+        with tempfile.TemporaryDirectory() as d:
+            run = run_init.new_run("base", root=f"{d}/research", day="2026-11-24")
+            (run / "PLAN.md").write_text("# Plan\n**Tier:** Deep\n- [ ] K01 [M] a\n")
+            run_init.write_checklist(run)
+            ids = [jobs.new_job(run, "collect", {"question": "q", "key": f"p{m}", "mode": m})
+                   for m in ("reconcile", "calc", "extract", "predict", "consensus")]
+            args = launch(run, ids)
+            for j in ids:
+                self.assertNotIn("depth", args[j])
+            for m in ("reconcile", "calc", "extract", "predict"):
+                self.assertIsNone(dio.section_for(run, {"type": "collect", "mode": m}))
+
+    def test_a_depth_run_maps_a_mode_only_for_its_own_job_type(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = fx.make_run(d)
+            self.assertIsNone(dio.section_for(run, {"type": "collect", "mode": "reconcile", "key": "x"}))
+            self.assertEqual(dio.section_for(run, {"type": "analyze", "mode": "reconcile", "key": "analyze:reconcile"}),
+                             "reconcile")
+            self.assertEqual(dio.section_for(run, {"type": "collect", "mode": "reconcile", "card": "j01"}), "screen")
+
     def test_every_section_has_its_heading(self):
         text = (ROOT / "references" / "depth-modes.md").read_text()
         for name in dio.SECTIONS + jobs.DEPTH_MODES:

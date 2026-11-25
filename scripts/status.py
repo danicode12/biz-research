@@ -244,7 +244,7 @@ def mark_launch(run, typed=()):
             args = [{**a, "firecrawl": "off"} for a in args]
         if prior_jobs(run):  # a deep carry: engine/wave.js adds the paragraph on the source run's jobs (cards unchanged)
             args = [{**a, "carry": "deep"} for a in args]
-        import depth_io  # here, not at the top: it imports cards and merge
+        import depth_io  # here, not at the top: it imports `cards` lazily (inside ledger()) and merge
         for a in args:  # the depth stage: engine/wave.js adds a paragraph naming the job's section of depth-modes.md
             if sec := depth_io.section_for(run, specs[a["id"]]):
                 a["depth"] = sec
