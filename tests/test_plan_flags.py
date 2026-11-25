@@ -61,7 +61,9 @@ class PlanFlagsTest(unittest.TestCase):
 
     def test_bad_flag_values_stop_checklist_before_anything_is_written(self):
         for bad in ("**Models:** gpt-6", "**Models:** writer=opus", "**Models:** chef=opus; opus",
-                    "**Question types:** decision, astrology"):
+                    "**Question types:** decision, astrology",
+                    "**Depth:** on", "**Depth:** v2", "**Firecrawl:** no", "**Materiality:** 25",
+                    "**Weekly windows:** six", "**Depth:**", "**Materiality:** 25% · **Depth:** on"):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as d:
                 run = run_init.new_run("x", root=f"{d}/research", day="2026-11-24")
                 (run / "PLAN.md").write_text(f"**Tier:** Deep\n{bad}\n- [ ] K01 [M] a\n")
@@ -69,6 +71,29 @@ class PlanFlagsTest(unittest.TestCase):
                     run_init.write_checklist(run)
                 self.assertIn("PLAN.md:", str(e.exception))
                 self.assertFalse((run / "plan.json").exists())
+
+    def test_two_flags_on_one_line_parse_like_two_lines(self):
+        one = ("**Tier:** Deep\n**Depth:** v1 · **Models:** claude-opus-5-5; verifier=sonnet · **Firecrawl:** off\n"
+               "**Question types:** decision, market · **Weekly windows:** 6 · **Materiality:** 25%\n")
+        p = run_init.parse_plan(one)
+        self.assertEqual(p["depth"], "v1")
+        self.assertEqual(p["models"], {"default": "claude-opus-5-5", "roles": {"verifier": "claude-sonnet-5-5"},
+                                       "fable_session": False})
+        self.assertEqual((p["firecrawl"], p["question_types"], p["weekly_windows"], p["materiality"]),
+                         ("off", ["decision", "market"], 6, 25.0))
+        self.assertEqual(run_init.parse_plan("**Models:** opus · **Firecrawl:** off\n")["models"]["default"],
+                         "claude-opus-5-5")
+
+    def test_the_credit_budget_line_is_never_the_firecrawl_flag(self):
+        self.assertNotIn("firecrawl", run_init.parse_plan("**Firecrawl credit budget:** 100\n"))
+
+    def test_model_map_returns_a_copy(self):
+        a = common.model_map({"depth": "v1"})
+        a["roles"]["writer"] = "claude-haiku-5-5"
+        a["default"] = "x"
+        self.assertEqual(common.model_map({"depth": "v1"}), {"default": "claude-opus-5-5", "roles": {},
+                                                              "fable_session": False})
+        self.assertEqual(common.DEFAULT_MODEL_MAP["roles"], {})
 
     def test_the_model_map_resolves_exact_ids(self):
         flags = {"models": PARSED["models"]}

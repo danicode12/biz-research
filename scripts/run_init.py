@@ -19,13 +19,19 @@ WAVE_CAP = re.compile(r"\bwave cap[\s:—–-]*(\d+)", re.I)
 USAGE = re.compile(r"\busage per job\s*(\d+(?:\.\d+)?)\s*%", re.I)
 CARRY = re.compile(r"\*\*Carry:\*\*\s*([A-Za-z0-9._-]+)")
 GAP_CAP = re.compile(r"\bgap cap[\s:—–-]*(\d+)", re.I)
-# depth-stage plan flags (blueprint §0): one line each; plan.json gets a key only when its line is there
-DEPTH = re.compile(r"\*\*Depth:\*\*[ \t]*(v1|off)\b", re.I)
-MODELS = re.compile(r"\*\*Models:\*\*[ \t]*([^\n]+)", re.I)
-FIRECRAWL = re.compile(r"\*\*Firecrawl:\*\*[ \t]*(on|off)\b", re.I)  # never the "**Firecrawl credit budget:**" line
-QTYPES = re.compile(r"\*\*Question types:\*\*[ \t]*([^\n]+)", re.I)
-WEEKLY = re.compile(r"\*\*Weekly windows:\*\*[ \t]*(\d+)", re.I)
-MATERIALITY = re.compile(r"\*\*Materiality:\*\*[ \t]*(\d+(?:\.\d+)?)[ \t]*%", re.I)
+# depth-stage plan flags (blueprint §0): one line each; plan.json gets a key only when its line is there. A label
+# captures its value loosely (to the next "**" or the end of the line, so "**A:** x · **B:** y" works) and
+# parse_flags validates it: a value the owner typed is never dropped silently.
+def _flag(label):
+    return re.compile(r"\*\*" + label + r":\*\*((?:(?!\*\*)[^\n])*)", re.I)  # "**Firecrawl credit budget:**" is another label
+
+
+DEPTH, MODELS, FIRECRAWL = _flag("Depth"), _flag("Models"), _flag("Firecrawl")
+QTYPES, WEEKLY, MATERIALITY = _flag("Question types"), _flag("Weekly windows"), _flag("Materiality")
+DEPTH_VALUE = re.compile(r"(v1|off)\b", re.I)
+FIRECRAWL_VALUE = re.compile(r"(on|off)\b", re.I)
+WEEKLY_VALUE = re.compile(r"(\d+)(?![\d.])")
+MATERIALITY_VALUE = re.compile(r"(\d+(?:\.\d+)?)[ \t]*%")
 QUESTION_TYPES = ("decision", "market", "growth", "discovery", "demand", "fundraising", "regulation", "ai-ml")
 
 
@@ -136,17 +142,26 @@ def parse_models(text):
     return out
 
 
+def _value(m, pattern, label, expect):
+    """The validated match of a flag line's value, else ValueError naming the line and what it takes."""
+    value = re.sub(r"[\s·]+$", "", m.group(1)).strip()
+    v = pattern.match(value)
+    if not v:
+        raise ValueError(f"{label} line: {value or 'empty'!r} is not valid: use {expect}")
+    return v
+
+
 def parse_flags(plan_text):
     """The six depth-stage flag lines (Depth, Models, Firecrawl, Question types, Weekly windows, Materiality), each
     only when PLAN.md has it, so a plan without them parses to exactly the baseline keys. A bad value raises
     ValueError: a flag the owner approved is never dropped silently."""
     f = {}
     if m := DEPTH.search(plan_text):
-        f["depth"] = m.group(1).lower()
+        f["depth"] = _value(m, DEPTH_VALUE, "Depth", "v1 or off").group(1).lower()
     if m := MODELS.search(plan_text):
         f["models"] = parse_models(m.group(1))
     if m := FIRECRAWL.search(plan_text):
-        f["firecrawl"] = m.group(1).lower()
+        f["firecrawl"] = _value(m, FIRECRAWL_VALUE, "Firecrawl", "on or off").group(1).lower()
     if m := QTYPES.search(plan_text):
         types = [t.strip().lower() for t in re.split(r"[,;·]", m.group(1)) if t.strip()]
         bad = [t for t in types if t not in QUESTION_TYPES]
@@ -154,9 +169,9 @@ def parse_flags(plan_text):
             raise ValueError(f"Question types line: {', '.join(bad) or 'empty'}: use {', '.join(QUESTION_TYPES)}")
         f["question_types"] = types
     if m := WEEKLY.search(plan_text):
-        f["weekly_windows"] = int(m.group(1))
+        f["weekly_windows"] = int(_value(m, WEEKLY_VALUE, "Weekly windows", "a whole number, e.g. 6").group(1))
     if m := MATERIALITY.search(plan_text):
-        f["materiality"] = float(m.group(1))
+        f["materiality"] = float(_value(m, MATERIALITY_VALUE, "Materiality", "a percent, e.g. 25%").group(1))
     return f
 
 

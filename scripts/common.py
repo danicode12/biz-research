@@ -1,5 +1,6 @@
 """Shared helpers for biz-research scripts. Python 3.10+ stdlib only."""
 import contextlib
+import copy
 import fcntl
 import hashlib
 import json
@@ -264,8 +265,8 @@ def model_map(params):
     """The run's model map from flags(): the Models line, else DEFAULT_MODEL_MAP under depth v1, else None
     (the baseline: no job is stamped and no model is resolved)."""
     if isinstance(params.get("models"), dict):
-        return params["models"]
-    return DEFAULT_MODEL_MAP if params.get("depth") == "v1" else None
+        return copy.deepcopy(params["models"])
+    return copy.deepcopy(DEFAULT_MODEL_MAP) if params.get("depth") == "v1" else None
 
 
 def resolve_model(params, role, requested=None):
