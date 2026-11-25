@@ -257,3 +257,33 @@ def own_rows(run, cid, led, keys=None):
     """The usable rows the card's own screens and sweep captured."""
     js = set(screen_jobs(run, cid, keys))
     return {rid for rid, r in led.items() if r.get("job") in js and usable(led, rid)}
+
+
+# The sections of references/depth-modes.md a launch prompt can name (status.py mark-launch, engine/wave.js)
+SECTIONS = ("sweep", "screen", "long-list", "write", "grade", "arm-b")  # plus every jobs.DEPTH_MODES name
+
+
+def section_for(run, spec):
+    """The references/depth-modes.md section a job's agent reads first, or None (every baseline job): a depth mode's
+    own section; `sweep` or `screen` for a depth collect job; under depth v1 also `write`, `grade`, and `long-list`
+    for a discovery run's first analysis. A spec's own `depth_section` (arm B of the pre-trial check, set by the orchestrator;
+    jobs.PROPOSAL_FIELDS keeps it out of agent-written specs) wins, even in a run with no Depth flag; nothing else
+    maps there, and a mode counts only as a (type, mode) pair some depth check owns."""
+    s = spec.get("depth_section")
+    if isinstance(s, str) and (s in SECTIONS or s in jobs.DEPTH_MODES):
+        return s
+    if not depth_on(run):  # a no-flag run is baseline: a proposal's `mode` never names a depth section
+        return None
+    import depth_cards  # here, not at the top: depth_cards imports this module
+    t, m = spec.get("type"), spec.get("mode")  # mode may be agent-written junk (a list is unhashable)
+    if isinstance(m, str) and (t, m) in depth_cards.CHECKS:  # an analyst mode name on a collect job maps to nothing
+        return m
+    if t == "collect" and spec.get("sweep"):
+        return "sweep"
+    if t == "collect" and isinstance(spec.get("card"), str):
+        return "screen"
+    if t in ("write", "grade"):
+        return t
+    if t == "analyze" and spec.get("key") == "analyze" and is_discovery(run):
+        return "long-list"
+    return None
