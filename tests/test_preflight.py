@@ -108,6 +108,149 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(e.exception.code, 1)
 
 
+def carry_internal(root, merged=False):
+    """A deep carry of a finished run whose shard (not its ledger.csv) holds an internal `.invalid` URL."""
+    old = finished_run(root)
+    shard = old / "evidence" / "c01.jsonl"
+    shard.write_text(shard.read_text().replace("https://stats.example/a", "https://internal.client.invalid/a"))
+    new = Path(root) / "dst" / "research" / "2026-11-24-new"
+    run_init.carry(new, old, deep=True)
+    (new / "plan.json").write_text(json.dumps({**BASE, "depth": "v1"}))
+    if merged:
+        merge.merge(new)
+    return new
+
+
+class FailClosedTest(unittest.TestCase):
+    """Fix round 1: private documents never reach web-tool agents, and the preflight is the only gate, so every
+    doubt (a stale or missing ledger, an unknown row, a manual P item, an unreadable manifest, an unknown session
+    model, a flag that is not a real JSON false) refuses."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = make_run(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def assertRefused(self, run, model="claude-opus-5-5"):
+        out = preflight.check(run, model)
+        self.assertFalse(out["ok"], out)
+        self.assertTrue(out["problems"])
+        return out
+
+    # 1. ledger coverage
+    def test_an_internal_shard_row_is_confidential_without_a_merge(self):
+        new = carry_internal(self.tmp.name)
+        self.assertEqual(manifest.confidential(new), ["prior"])
+        self.assertRefused(new)
+
+    def test_an_internal_shard_row_is_confidential_with_the_ledger_deleted(self):
+        new = carry_internal(self.tmp.name)
+        (new / "ledger.csv").unlink()
+        self.assertEqual(manifest.confidential(new), ["prior"])
+        self.assertRefused(new)
+
+    def test_a_prior_row_missing_from_the_shards_counts_as_internal(self):
+        old = finished_run(self.tmp.name)
+        new = Path(self.tmp.name) / "dst" / "research" / "2026-11-24-new"
+        run_init.carry(new, old, deep=True)
+        (new / "plan.json").write_text(json.dumps({**BASE, "depth": "v1"}))
+        (new / "evidence" / "c01.jsonl").unlink()  # the ledger still says public; the rows are gone
+        self.assertEqual(manifest.confidential(new), ["prior"])
+        self.assertRefused(new)
+
+    # 2. class P is judged per item
+    def test_a_manual_class_p_item_on_a_run_with_no_carry_is_refused(self):
+        manifest.add(self.run, "other-run", "P", "/some/private/run")
+        self.assertEqual(manifest.confidential(self.run), ["other-run"])
+        self.assertRefused(self.run)
+
+    def test_the_prior_item_on_a_run_with_no_prior_rows_is_refused(self):
+        manifest.add(self.run, "prior", "P", "prior/")
+        self.assertEqual(manifest.confidential(self.run), ["prior"])
+        self.assertRefused(self.run)
+
+    def test_only_the_carry_item_gets_the_public_default(self):
+        old = finished_run(self.tmp.name)
+        new = Path(self.tmp.name) / "dst" / "research" / "2026-11-24-new"
+        run_init.carry(new, old, deep=True)
+        (new / "plan.json").write_text(json.dumps({**BASE, "depth": "v1"}))
+        manifest.add(new, "another", "P", "/some/private/run")
+        self.assertEqual(manifest.confidential(new), ["another"])
+        self.assertRefused(new)
+
+    # 3. malformed manifest
+    def test_a_trailing_comma_manifest_is_refused_and_never_overwritten(self):
+        manifest.add(self.run, "notes", "N", "local/notes.md", confidential=False)
+        p = self.run / manifest.PATH
+        p.write_text(p.read_text().replace('"local/notes.md"', '"local/notes.md",'))
+        before = p.read_bytes()
+        out = self.assertRefused(self.run)
+        self.assertTrue(any(x.startswith("local/manifest.json is unreadable: ") for x in out["problems"]), out)
+        with self.assertRaises(ValueError):
+            manifest.add(self.run, "x", "N", "a", confidential=False)
+        self.assertEqual(p.read_bytes(), before)
+        with self.assertRaises(SystemExit) as e, unittest.mock.patch("sys.stdout"):
+            manifest.main(["add", str(self.run), "y", "--class", "N", "--path", "b", "--confidential", "false"])
+        self.assertTrue(str(e.exception.code).startswith("error: "))
+        self.assertEqual(p.read_bytes(), before)
+
+    def test_a_manifest_of_the_wrong_shape_is_refused(self):
+        p = self.run / manifest.PATH
+        p.parent.mkdir(parents=True, exist_ok=True)
+        for text in ('[]', '{}', '{"items": {}}', '{"items": ["notes"]}', '{"items": [{"id": "a", "class": "N", '
+                     '"path": "a", "confidential": false}, 3]}', '"x"', ''):
+            with self.subTest(text=text):
+                p.write_text(text)
+                self.assertRefused(self.run)
+                with self.assertRaises(ValueError):
+                    manifest.add(self.run, "x", "N", "a", confidential=False)
+                self.assertEqual(p.read_text(), text)
+
+    def test_a_manifest_on_a_run_without_a_depth_line_is_still_checked(self):
+        run = make_run(Path(self.tmp.name) / "base", depth=False)
+        p = run / manifest.PATH
+        p.parent.mkdir(parents=True)
+        p.write_text('{"items": [}')
+        self.assertRefused(run)
+
+    # 4. unknown session model
+    def test_an_unknown_or_fable_session_model_is_refused(self):
+        for m in ("fable-5-2", "gpt-x", "fable", "FABLE", " Claude-Fable-5-2", "claude-fable-5-2 ", "", "  "):
+            with self.subTest(model=m):
+                self.assertRefused(self.run, m)
+        for m in ("opus", "claude-opus-5-5", " Claude-Sonnet-5-5"):
+            with self.subTest(model=m):
+                self.assertTrue(preflight.check(self.run, m)["ok"])
+
+    # 5. string flags
+    def test_only_a_real_json_false_makes_an_item_public(self):
+        p = self.run / manifest.PATH
+        p.parent.mkdir(parents=True)
+        for flag in ("true", "TRUE", "True", "false", "False", 0, None, [], "no"):
+            with self.subTest(flag=flag):
+                p.write_text(json.dumps({"items": [{"id": "n", "class": "N", "path": "a", "confidential": flag}]}))
+                self.assertEqual(manifest.confidential(self.run), ["n"])
+                self.assertRefused(self.run)
+        p.write_text(json.dumps({"items": [{"id": "n", "class": "N", "path": "a", "confidential": False}]}))
+        self.assertEqual(manifest.confidential(self.run), [])
+        self.assertTrue(preflight.check(self.run, "claude-opus-5-5")["ok"])
+
+    def test_a_string_flag_on_the_public_carry_item_is_confidential(self):
+        old = finished_run(self.tmp.name)
+        new = Path(self.tmp.name) / "dst" / "research" / "2026-11-24-new"
+        run_init.carry(new, old, deep=True)
+        (new / "plan.json").write_text(json.dumps({**BASE, "depth": "v1"}))
+        p = new / manifest.PATH
+        item = manifest.load(new)[0]
+        for flag in ("false", "False", "true", "TRUE", None, 0):
+            with self.subTest(flag=flag):
+                p.write_text(json.dumps({"items": [{**item, "confidential": flag}]}))
+                self.assertEqual(manifest.confidential(new), ["prior"])
+                self.assertRefused(new)
+
+
 @unittest.skipUnless(M1.is_dir(), "the archived M1 run is not on this machine")
 class PreflightM1Test(unittest.TestCase):
     def test_the_carried_m1_run_starts(self):  # T7 (b) on the real folder: every M1 URL is public

@@ -1,7 +1,9 @@
 """The depth-stage preflight (blueprint §7.1), run by the conductor before the first wave (engine.md §1 step 1) and on
 every resume (§5 step 0), never on a job path. It applies when plan.json has a Depth line or RUN/local/manifest.json
-exists, and refuses to start or resume while (a) any manifest item counts as confidential (P6-lite), or (b) under
-depth v1, the session runs on Fable and the Models line does not say fable-session (P2). Exit 1 on a refusal.
+exists, and refuses to start or resume while (a) the manifest is unreadable or any item counts as confidential
+(P6-lite), or (b) under depth v1, the session model is not a known Claude ID, or it is Fable and the Models line does
+not say fable-session (P2). It is the only gate between private documents and web-tool agents, so it fails closed.
+Exit 1 on a refusal.
 Plan B appends its own checks (typed roles, the git tag) to check()."""
 import argparse
 import json
@@ -19,16 +21,23 @@ def check(run, session_model=None):
     if not applies:
         return {"ok": True, "applies": False, "problems": []}
     problems = []
-    conf = manifest.confidential(run)
+    try:
+        conf = manifest.confidential(run)
+    except ValueError as e:  # unreadable: nothing in it can be judged public
+        problems.append(f"{e}: fix or remove it; a depth run never starts or resumes on a manifest it cannot read")
+        conf = []
     if conf:
         problems.append(f"local/manifest.json has confidential items ({', '.join(conf)}): a depth run never starts or "
                         "resumes with confidential material. Remove them, or set \"confidential\": false only when the "
                         "owner says the item is not confidential")
     if fl["depth"] == "v1":
-        if not session_model:
+        mid = model_id(session_model)
+        if not (isinstance(session_model, str) and session_model.strip()):
             problems.append("pass --session-model <your exact model ID>: the Fable check needs it")
-        elif ((model_id(session_model) or session_model.lower()).startswith("claude-fable")
-              and not (model_map(fl) or {}).get("fable_session")):
+        elif mid is None:
+            problems.append(f"session model {session_model!r} is not a known Claude model ID or alias: pass the exact "
+                            "model ID this session runs on")
+        elif mid.startswith("claude-fable") and not (model_map(fl) or {}).get("fable_session"):
             problems.append(f"this session runs on {session_model}: a depth run is conducted on another model unless "
                             "PLAN.md's Models line says fable-session")
     return {"ok": not problems, "applies": True, "problems": problems}
