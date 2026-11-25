@@ -282,33 +282,73 @@ class PredictRefereeRedteamTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_predict_answers_its_own_question(self):
-        q = "Which termite segment in the metro grows fastest?"
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "predict", "key": "depth:predict:d1:1", "question": q},
-                               lambda j: {f"depth/predict/{j}.json": {"question": q, "answer": "drywood"}})
+    def test_predict_lists_its_implications_for_the_decision_question(self):  # v1.3 (d): no delta question
+        q = "- Decision: enter commercial termite work in 2027, or not."
+        spec = lambda n: {"mode": "predict", "key": f"depth:predict:{n}", "question": q,  # noqa: E731
+                          "consensus_card": fx.consensus_card(self.cons)}
+        _, ok, why = fx.finish(self.run, "redteam", spec(1),
+                               lambda j: {f"depth/predict/{j}.json": {"question": q, "implications": ["drywood grows"]}})
         self.assertTrue(ok, why)
-        _, ok, why = fx.finish(self.run, "redteam", {"mode": "predict", "key": "depth:predict:d1:2", "question": q},
-                               lambda j: {f"depth/predict/{j}.json": {"question": "another", "answer": "x"}})
-        self.assertIn("verbatim", why)
+        for n, body in enumerate(({"question": "another", "implications": ["x"]},
+                                  {"question": q, "answer": "drywood"},  # the v1.2 shape: an answer, no list
+                                  {"question": q, "implications": []},
+                                  {"question": q, "implications": "drywood grows"},
+                                  {"question": q, "implications": ["drywood grows", ""]},
+                                  {"question": q, "implications": [f"item {i}" for i in range(21)]}), 2):
+            with self.subTest(body=body):
+                _, ok, why = fx.finish(self.run, "redteam", spec(n), lambda j, b=body: {f"depth/predict/{j}.json": b})
+                self.assertFalse(ok)
+                self.assertIn("implications", why)
+
+    def predict_sample(self, implications=("drywood work grows faster than commercial work",)):
+        n = len(dio.complete_keys(self.run, "depth:predict:")) + 1
+        return fx.seed_done(self.run, "redteam", {"mode": "predict", "key": f"depth:predict:{n}", "question": "q"},
+                            lambda j: {f"depth/predict/{j}.json": {"question": "q", "implications": list(implications)}})
 
     def test_predict_match_rules_every_pair(self):
-        pairs = [{"delta": "d1", "sample": "r01"}, {"delta": "d1", "sample": "r02"}]
+        r01, r02 = self.predict_sample(), self.predict_sample(("commercial stays larger",))
+        pairs = [{"delta": "d1", "sample": r01}, {"delta": "d1", "sample": r02}]
         _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m1", "pairs": pairs},
                                lambda j: {f"depth/predict-match/{j}.json": {"matches": [
-                                   {"delta": "d1", "sample": "r01", "stated": True, "quote": ""}]}})
-        self.assertIn("missing d1/r02", why)
+                                   {"delta": "d1", "sample": r01, "stated": True, "quote": ""}]}})
+        self.assertIn(f"missing d1/{r02}", why)
         _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m2", "pairs": pairs},
                                lambda j: {f"depth/predict-match/{j}.json": {"matches": [
-                                   {"delta": "d1", "sample": "r01", "stated": True, "quote": ""},
-                                   {"delta": "d1", "sample": "r02", "stated": False}]}})
+                                   {"delta": "d1", "sample": r01, "stated": True, "quote": ""},
+                                   {"delta": "d1", "sample": r02, "stated": False}]}})
         self.assertIn("a stated match quotes the sample", why)
+
+    def test_a_malformed_sample_never_crashes_the_match_check(self):  # review M4: a file written over a done job's
+        r01 = self.predict_sample()
+        pairs = [{"delta": "d1", "sample": r01}]
+        for n, imps in enumerate((5, True, "drywood work grows faster", None, {"a": 1}), 1):
+            with self.subTest(implications=imps):
+                dio.dump(self.run / "depth" / "predict" / f"{r01}.json", {"question": "q", "implications": imps})
+                _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": f"mm{n}", "pairs": pairs},
+                                       lambda j: {f"depth/predict-match/{j}.json": {"matches": [
+                                           {"delta": "d1", "sample": r01, "stated": True, "quote": "drywood"}]}})
+                self.assertFalse(ok)
+                self.assertIn("implications", why)
+
+    def test_a_stated_match_quotes_an_implication_of_its_sample(self):  # v1.3: the delta is in the sample's list
+        r01, r02 = self.predict_sample(), self.predict_sample(("commercial stays larger",))
+        pairs = [{"delta": "d1", "sample": r01}, {"delta": "d1", "sample": r02}]
+        body = lambda quote: {"matches": [{"delta": "d1", "sample": r01, "stated": True, "quote": quote},  # noqa: E731
+                                          {"delta": "d1", "sample": r02, "stated": False}]}
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m3", "pairs": pairs},
+                               lambda j: {f"depth/predict-match/{j}.json": body("drywood is the better bet")})
+        self.assertFalse(ok)
+        self.assertIn("implications", why)
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m4", "pairs": pairs},
+                               lambda j: {f"depth/predict-match/{j}.json": body("Drywood work  grows faster")})
+        self.assertTrue(ok, why)
 
     def referee(self, fm, body, key=None):
         return fx.finish(self.run, "redteam", {"mode": "referee", "failure_mode": fm, "key": key or f"referee:{fm}"},
                          lambda j: {f"depth/referees/{j}.json": body})
 
     def test_referees(self):
-        major = lambda n: {"rank": n, "target": "d1", "claim": "x", "rows": []}  # noqa: E731
+        major = lambda n: {"rank": n, "target": "d1", "claim": "x", "rows": [], "disputes": ["d1"]}  # noqa: E731
         _, ok, why = self.referee("M4", {"failure_mode": "M4", "majors": [major(1), major(2), major(3), major(4)]})
         self.assertIn("at most three", why)
         _, ok, why = self.referee("M3", {"failure_mode": "M3", "majors": [], "rulings": []}, key="m3a")
@@ -322,6 +362,32 @@ class PredictRefereeRedteamTest(unittest.TestCase):
         _, ok, why = self.referee("M6", {"failure_mode": "M6", "majors": [{**major(1), "rank": True}]}, key="m6c")
         self.assertFalse(ok)
         self.assertIn("each major needs rank", why)
+
+    def test_a_referee_major_names_a_real_target_and_its_stance(self):  # v1.3 review C1, I2
+        major = lambda **m: {"rank": 1, "target": self.th, "claim": "x", "rows": ["c02-002"],  # noqa: E731
+                             "disputes": [], **m}
+        for n, (m, want) in enumerate(((major(target="d 1"), "target"), (major(target="o99"), "target"),
+                                       ({k: v for k, v in major().items() if k != "disputes"}, "disputes"),
+                                       (major(disputes="d1"), "disputes"), (major(disputes=["d1", 5]), "disputes")), 1):
+            with self.subTest(major=m):
+                _, ok, why = self.referee("M4", {"failure_mode": "M4", "majors": [m]}, key=f"m4-{n}")
+                self.assertFalse(ok)
+                self.assertIn(want, why)
+        # re-review I-a: the stance's scope is never refused; gate (f) ignores what falls outside it
+        for n, m in enumerate((major(), major(disputes=["d1"]), major(target="D1", disputes=["d1"]),
+                               major(disputes=["d9"]), major(target=self.cons, disputes=["d1"]),
+                               major(target="d1", disputes=[])), 1):
+            _, ok, why = self.referee("M4", {"failure_mode": "M4", "majors": [m]}, key=f"m4-ok{n}")
+            self.assertTrue(ok, why)
+
+    def test_an_m3_major_ruling_cites_its_rows(self):  # v1.3 review I1: it becomes a rejectable flag
+        _, ok, why = self.referee("M3", {"failure_mode": "M3", "majors": [],
+                                         "rulings": [fx.ruling("d1", major=True)]}, key="m3-r1")
+        self.assertFalse(ok)
+        self.assertIn("major_rows", why)
+        _, ok, why = self.referee("M3", {"failure_mode": "M3", "majors": [], "rulings": [
+            {**fx.ruling("d1", major=True), "major_rows": ["c02-002"]}]}, key="m3-r2")
+        self.assertTrue(ok, why)
 
     RT_ANALYSIS = ("# Analysis\n\n## Answer\nGrow drywood work first: drywood treatments grew 12% [c02-003], while "
                    "commercial work\nis 2.5 to 4.0 million a year [c01-001, c02-002].\n\n## Evidence\n"
@@ -353,7 +419,30 @@ class PredictRefereeRedteamTest(unittest.TestCase):
                 "headline": {"probability": 55, "line": "55% that commercial entry meets the win condition"},
                 "power": [{"line": "n=5 pilot accounts cannot separate go from no-go", "separates": False}],
                 "measured": measured,
-                "majors": [{"target": "d1", "claim": "drywood growth is one survey", "rows": ["c02-003"]}], **over}
+                "majors": [{"target": "d1", "claim": "drywood growth is one survey", "rows": ["c02-003"],
+                            "disputes": ["d1"]}], **over}
+
+    def test_a_red_team_major_names_a_real_target_and_its_stance(self):  # v1.3 review C1, I2
+        rt = lambda **m: (lambda t: self.rt_body(t, majors=[  # noqa: E731
+            {"target": "d1", "claim": "x", "rows": ["c02-003"], "disputes": ["d1"], **m}]))
+        for n, (over, want) in enumerate((({"target": "delta d1"}, "target"),
+                                          ({"disputes": None}, "disputes"),
+                                          ({"disputes": "d1"}, "disputes")), 1):
+            with self.subTest(over=over):
+                body = rt(**over)
+                if over.get("disputes", 0) is None:
+                    body = lambda t, b=body: {**b(t), "majors": [  # noqa: E731
+                        {k: v for k, v in b(t)["majors"][0].items() if k != "disputes"}]}
+                _, ok, why = self.red_team(body, f"rt-t{n}")
+                self.assertFalse(ok)
+                self.assertIn(want, why)
+        _, ok, why = self.red_team(rt(target=" D1 "), "rt-ok1")  # matched after strip and lower case
+        self.assertTrue(ok, why)
+        _, ok, why = self.red_team(rt(target=self.cons, disputes=[]), "rt-ok2")
+        self.assertTrue(ok, why)
+        for n, over in enumerate(({"disputes": []}, {"target": self.cons, "disputes": ["d1"]}), 3):  # re-review I-a
+            _, ok, why = self.red_team(rt(**over), f"rt-ok{n}")
+            self.assertTrue(ok, why)
 
     def test_the_depth_red_team_writes_its_three_lines(self):  # R2 step-3 lines
         _, ok, why = self.red_team(self.rt_body, "redteam")

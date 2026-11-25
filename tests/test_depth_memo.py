@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import depth_fixture as fx
+import depth
 import depth_cards
 import depth_gate
 import depth_io as dio
@@ -29,12 +30,7 @@ def two_credited(run):
     cons, (th,) = fx.seed_cards(run)
     fx.seed_chain(run, cons, th, deltas=[fx.delta("d1", th), fx.delta("d2", th, rows=("c02-002",))])
     fx.seed_referee(run, "M3", [fx.ruling("d1"), fx.ruling("d2")])
-    samples = {d: [fx.seed_done(run, "redteam", {"mode": "predict", "key": f"depth:predict:{d}:{n}", "question": "q"},
-                                lambda j: {f"depth/predict/{j}.json": {"question": "q", "answer": "a"}})
-                   for n in (1, 2, 3)] for d in ("d1", "d2")}
-    fx.seed_done(run, "judge", {"mode": "predict-match", "key": "depth:predict-match"},
-                 lambda j: {f"depth/predict-match/{j}.json": {"matches": [
-                     {"delta": d, "sample": s, "stated": False, "quote": ""} for d, ss in samples.items() for s in ss]}})
+    fx.seed_predict(run, ["d1", "d2"])
     return cons, th
 
 
@@ -159,6 +155,70 @@ class OpeningTest(unittest.TestCase):
         self.assertIn(depth_memo.NOTHING, p[0]["note"])
         p = self.probs(f"# Memo\n\n{depth_memo.NOTHING}.\n\n## Answer\nEnter.\n")
         self.assertEqual(p, [{"kind": "unfixable", "note": "zero credited departures: the depth check fails"}])
+
+    def changed_stage(self, answer=None, top=None):
+        """Every quorum met, zero credits; the analysis update says `answer` about the expert default, and the
+        selection's top card is `top` (the consensus card by default)."""
+        cons, (th, *_) = fx.seed_cards(self.run, ("else", "defer", "anomaly"))
+        fx.seed_rank(self.run, [[], []])
+        fx.seed_chain(self.run, cons, th)
+        if top:
+            dio.dump(self.run / "depth" / "selection.json", {"top": top, "slot": None, "consensus": cons,
+                                                             "order": [top, cons]})
+        fx.seed_referee(self.run, "M3", [fx.ruling("d1", absent=False)])
+        body = {"answers": [], **({"expert_default": answer} if answer else {})}
+        fx.seed_done(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"},
+                     lambda j: {f"depth/answers/{j}.json": body})
+        return cons, th
+
+    def test_first_line(self):
+        self.assertEqual(depth_memo.first_line("consumed", []), depth_memo.NOTHING)
+        self.assertEqual(depth_memo.first_line("consumed", [], {"from": "j01", "to": "o01"}), depth_memo.CHANGED)
+        self.assertIsNone(depth_memo.first_line("consumed", ["d1"], {"from": "j01", "to": "o01"}))
+        self.assertEqual(depth_memo.first_line("not-consumed", [], {"from": "j01"}), depth_memo.NOT_CONSUMED)
+
+    def test_a_recommendation_changed_by_the_review_is_not_nothing(self):  # D9: the pilot was withdrawn
+        cons, _ = self.changed_stage(answer="changed")
+        ch = depth_gate.recommendation_change(self.run)
+        self.assertEqual((ch["from"], ch["to"]), (cons, cons))
+        self.assertEqual(depth.status(self.run)["memo_first_line"], depth_memo.CHANGED)
+        p = self.probs(f"# Memo\n\n{depth_memo.NOTHING}.\n\n## Answer\nDo not enter.\n")
+        self.assertEqual([x["kind"] for x in p], ["unfixable", "writing"])
+        self.assertIn("changed the expert default's recommendation", p[0]["note"])
+        self.assertIn(depth_memo.CHANGED, p[1]["note"])
+        p = self.probs(f"# Memo\n\n{depth_memo.CHANGED[0].upper()}{depth_memo.CHANGED[1:]}.\n\n## Answer\nNo.\n")
+        self.assertEqual([x["kind"] for x in p], ["unfixable", "writing"])  # the change is not named
+        self.assertIn(cons, p[1]["note"])
+        p = self.probs(f"# Memo\n\n{depth_memo.CHANGED}. The expert default (card {cons}) entered commercial work; "
+                       "the referees withdrew it.\n\n## Answer\nDo not enter.\n")
+        self.assertEqual([x["kind"] for x in p], ["unfixable", "writing"])  # named, but not in the line's sentence,
+        # so the blind normalizer (precheck ARTEFACTS) would leave the card ID behind
+        for line in (depth_memo.CHANGED, depth_memo.CHANGED.replace("'", "\u2019")):  # a typographic apostrophe
+            p = self.probs(f"# Memo\n\n{line}: the expert default (card {cons}) entered commercial work; "
+                           "the referees withdrew it.\n\n## Answer\nDo not enter.\n")
+            self.assertEqual([x["kind"] for x in p], ["unfixable"])
+
+    def test_a_lead_card_with_another_position_changes_the_recommendation(self):
+        cons, th = self.changed_stage(answer="kept", top=None)
+        self.assertIsNone(depth_gate.recommendation_change(self.run))
+        self.assertEqual(depth.status(self.run)["memo_first_line"], depth_memo.NOTHING)
+        dio.dump(self.run / "depth" / "selection.json", {"top": th, "slot": None, "consensus": cons,
+                                                         "order": [th, cons]})
+        self.assertEqual(depth_gate.recommendation_change(self.run), {"from": cons, "to": th, "by": [f"rank:{th}"]})
+        self.assertEqual(depth.status(self.run)["memo_first_line"], depth_memo.CHANGED)
+        dio.dump(self.run / "depth" / "selection.json", {"top": cons, "slot": th, "consensus": cons,
+                                                         "order": [cons, th]})
+        fx.seed_referee(self.run, "M4", majors=[{"rank": 1, "target": cons, "claim": "x", "rows": ["c02-002"],
+                                                 "disputes": []}])
+        self.assertEqual(depth_gate.recommendation_change(self.run)["by"], [f"swap:{th}"])  # M2: what moved it
+
+    def test_a_lead_card_holding_the_consensus_position_changes_nothing(self):
+        cons, th = self.changed_stage(answer="kept")
+        card = dio.load_dict(self.run / "depth" / "cards" / f"{th}.json")
+        dio.dump(self.run / "depth" / "cards" / f"{th}.json", {**card, "position_id": "enter-commercial"})
+        dio.dump(self.run / "depth" / "selection.json", {"top": th, "slot": None, "consensus": cons,
+                                                         "order": [th, cons]})
+        self.assertIsNone(depth_gate.recommendation_change(self.run))
 
     def test_an_unconsumed_stage_opens_the_memo(self):  # R2 failure rule, owner run
         fx.seed_failed(self.run, "analyze", {"mode": "depth-answer", "key": "analyze:redteam"})

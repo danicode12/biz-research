@@ -317,7 +317,7 @@ def check_deepen(run, job, res):
 
 def check_chain(run, job, res):
     """R1.11: the chains of the two selected cards and the consensus control, with weakest joints and assumption
-    sections; delta.json lists each non-consensus claim absent from the developed consensus chain."""
+    sections; delta.json lists each non-consensus claim absent from the consensus card."""
     sel = dio.load_dict(dio.ddir(run) / "selection.json")
     if not sel:
         return "no depth/selection.json yet: the chain runs after the selection"
@@ -371,7 +371,7 @@ def check_chain(run, job, res):
         if d.get("origin") != origin:
             return f"{d['id']}: origin must be {origin}"
         if not (dio.filled(d.get("claim")) and dio.filled(d.get("question"))):
-            return f"{d['id']}: needs the claim and the question it answers (the predict samples get only the question)"
+            return f"{d['id']}: needs the claim and the question it answers"
         pr = d.get("premise_rows")
         if not (isinstance(pr, list) and pr and all(dio.usable(led, r) for r in pr)):
             return f"{d['id']}: premise_rows must be usable ledger rows"
@@ -556,7 +556,13 @@ def check_rank(run, job, res):
     return ""
 
 
+def _norm(text):
+    return " ".join(str(text).lower().split())
+
+
 def check_predict_match(run, job, res):
+    """v1.3: each pair rules whether the delta is in the sample's own list of implications; a stated match quotes the
+    implication that states it (words copied from that list)."""
     f = dio.load_dict(dio.ddir(run) / "predict-match" / f"{job['id']}.json")
     got = {(m["delta"], m["sample"]): m for m in f.get("matches") or []
            if isinstance(m, dict) and _id(m.get("delta")) and _id(m.get("sample"))}
@@ -568,6 +574,31 @@ def check_predict_match(run, job, res):
         m = got[(d, s)]
         if not isinstance(m.get("stated"), bool) or (m["stated"] and not dio.filled(m.get("quote"))):
             return f"{d}/{s}: stated true|false, and a stated match quotes the sample"
+        if m["stated"]:
+            imps = dio.load_dict(dio.ddir(run) / "predict" / f"{s}.json").get("implications")
+            imps = imps if isinstance(imps, list) else []  # a file written over a done job's never crashes the check
+            if not any(_norm(m["quote"]) in _norm(i) for i in imps if isinstance(i, str)):
+                return (f"{d}/{s}: the quote is copied from one of the sample's implications "
+                        f"(depth/predict/{s}.json)")
+    return ""
+
+
+def _major_scope(run, m):
+    """'' or why a MAJOR's target and stance fail (v1.3 review C1, I2). The target, stripped and lower-cased, is a live
+    card or a delta of depth/delta.json. `disputes` is a list of delta IDs the MAJOR opposes (their claim or premise
+    rows), [] when it opposes none. Its scope is not refused (v1.3 re-review I-a): gate (f) ignores an entry outside
+    the target's card and blocks a targeted delta whatever the list says, so a refusal would only cost a sound
+    result an attempt."""
+    fold = lambda x: str(x).strip().lower()  # noqa: E731
+    deltas = {fold(d["id"]) for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []
+              if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    if fold(m["target"]) not in deltas and fold(m["target"]) not in dio.live_cards(run):
+        return (f"major target {m['target']!r} is not a card or delta ID of this run: name a live card "
+                "(depth/cards/) or a delta of depth/delta.json")
+    disp = m.get("disputes")
+    if not (isinstance(disp, list) and all(isinstance(x, str) for x in disp)):
+        return ('each major needs "disputes": [<the delta IDs it opposes: their claim or premise rows>] ([] when it '
+                "agrees with every delta or is neutral to them)")
     return ""
 
 
@@ -584,6 +615,8 @@ def check_referee(run, job, res):
         if not (isinstance(m, dict) and type(m.get("rank")) is int and m["rank"] == n and _id(m.get("target"))
                 and dio.filled(m.get("claim")) and _ids(m.get("rows"))):
             return "each major needs rank (1, 2, 3 in order), target (a card or delta ID), claim and rows (row IDs)"
+        if why := _major_scope(run, m):
+            return why
     if fm == "M3":
         rulings = {r["delta"]: r for r in f.get("rulings") or [] if isinstance(r, dict) and _id(r.get("delta"))}
         for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []:
@@ -591,13 +624,24 @@ def check_referee(run, job, res):
                 r = rulings.get(d.get("id")) or {}
                 if not (all(isinstance(r.get(k), bool) for k in ("absent", "material", "major")) and dio.filled(r.get("why"))):
                     return f"M3 rules every delta: {d.get('id')} needs absent, material and major (true|false) and why"
+                if r["major"] and not (_ids(r.get("major_rows")) and r["major_rows"]):
+                    return (f"M3 ruled {d.get('id')} major: give major_rows, the rows that back it (it becomes a flag "
+                            "the analysis must answer)")
     return ""
 
 
+PREDICT_MAX = 20  # implications per predict sample
+
+
 def check_predict(run, job, res):
+    """v1.3: a predict sample answers the decision question with its own list of the implications that would change
+    the consensus card's decision (1 to PREDICT_MAX non-empty strings)."""
     f = dio.load_dict(dio.ddir(run) / "predict" / f"{job['id']}.json")
-    if f.get("question") != job.get("question") or not dio.filled(f.get("answer")):
-        return f'write depth/predict/{job["id"]}.json: {{"question": <your spec\'s question, verbatim>, "answer"}}'
+    imps = f.get("implications")
+    if f.get("question") != job.get("question") or not (
+            isinstance(imps, list) and 0 < len(imps) <= PREDICT_MAX and all(isinstance(i, str) and i.strip() for i in imps)):
+        return (f'write depth/predict/{job["id"]}.json: {{"question": <your spec\'s question, verbatim>, '
+                f'"implications": [<1 to {PREDICT_MAX} strings>]}}')
     return ""
 
 
@@ -800,6 +844,9 @@ def check_depth_redteam(run, job, res):
             isinstance(m, dict) and _id(m.get("target")) and dio.filled(m.get("claim"))
             and _ids(m.get("rows")) for m in f["majors"])):
         return "majors lists each finding against a card or delta: target, claim, rows (row IDs)"
+    for m in f["majors"]:
+        if why := _major_scope(run, m):
+            return why
     inv = redteam_inventory(text)
     by = {}
     for m in f["measured"]:
@@ -877,6 +924,9 @@ def check_answer(run, job, res):
     ans = dio.load_dict(dio.ddir(run) / "answers" / f"{jid}.json").get("answers")
     if not md.exists() or not isinstance(ans, list):
         return f"write analysis/{jid}.md and depth/answers/{jid}.json"
+    if dio.load_dict(dio.ddir(run) / "answers" / f"{jid}.json").get("expert_default") not in ("kept", "changed"):
+        return (f'depth/answers/{jid}.json needs "expert_default": "kept|changed": changed when the analysis no longer '
+                "makes the consensus card's recommendation (its decision, size, timing or conditions)")
     mine = {f["id"]: f for f in depth_gate.build_flags(run) if grp == "all" or depth_gate.group(f) == grp}
     for a in ans:
         if not (isinstance(a, dict) and isinstance(a.get("flag"), str)):

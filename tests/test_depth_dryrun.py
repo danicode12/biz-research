@@ -128,7 +128,8 @@ class Stubs:
                     "measured": measured, "majors": []}}
 
     def predict(self, jid, spec):
-        return {f"depth/predict/{jid}.json": {"question": spec["question"], "answer": "commercial work, by size"}}
+        return {f"depth/predict/{jid}.json": {"question": spec["question"],
+                                              "implications": ["commercial work stays the larger market"]}}
 
     def predict_match(self, jid, spec):
         return {f"depth/predict-match/{jid}.json": {"matches": [{**p, "stated": False} for p in spec["pairs"]]}}
@@ -148,7 +149,7 @@ class Stubs:
             text += "## Beyond the expert default\n- [delta:d1] drywood growth outruns commercial size [c02-003].\n"
         if grp in ("all", "local"):
             text += "## Where local and web evidence disagree\n- c02-002 wins over c01-001.\n"
-        return {f"analysis/{jid}.md": text, f"depth/answers/{jid}.json": {"answers": [
+        return {f"analysis/{jid}.md": text, f"depth/answers/{jid}.json": {"expert_default": "kept", "answers": [
             {"flag": f["id"], "status": "fixed", "note": "answered in the analysis"} for f in flags]}}
 
 

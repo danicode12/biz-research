@@ -219,9 +219,12 @@ def s_flags(run, keys):
 
 
 def s_referees(run, keys):
+    """M3 reads the consensus card in place of the chain: gate (b) is judged against the expert default written before
+    any delta, never against the chain the deltas came with (depth_gate.m3_on_baseline)."""
     m6 = set(dio.question_types(run)) & {"discovery", "growth", "fundraising", "decision"}
+    base = f"depth/cards/{depth_gate.baseline(run, keys)}.json"
     return [{"mode": "referee", "failure_mode": m, "key": f"referee:{m}", "model": dio.MODEL, "budget": dict(SMALL),
-             "inputs": ["depth/chain.json", "depth/delta.json", "depth/selection.json"]}
+             "inputs": [base if m == "M3" else "depth/chain.json", "depth/delta.json", "depth/selection.json"]}
             for m in ["M3", "M4"] + (["M6"] if m6 else [])]
 
 
@@ -231,21 +234,36 @@ def s_redteam(run, keys):
              "inputs": ["BRIEF.md", "PLAN.md", "depth/chain.json", "depth/delta.json", _latest_analysis(run)]}]
 
 
+def decision_question(run):
+    """What the predict samples are asked: PLAN.md's Frozen question section, else BRIEF.md (both written before any
+    delta). '' when neither has text."""
+    def read(name):
+        try:
+            return (run_dir(run) / name).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+    return (dio.section(read("PLAN.md"), "frozen question") or "").strip() or read("BRIEF.md").strip()
+
+
 def s_predict(run, keys):
-    """Three isolated samples per delta that already passes gate conditions (a)-(c), each given only its question."""
-    questions = {d.get("id"): d.get("question") for d in depth_gate.deltas(run, keys)}
-    out = []
-    for g in depth_gate.gate(run, keys=keys):
-        if all(g["conditions"][k] for k in "abc"):
-            out += [{"mode": "predict", "key": f"depth:predict:{g['id']}:{n}", "question": questions[g["id"]],
-                     "model": dio.MODEL, "budget": dict(SMALL)} for n in (1, 2, 3)]
-    return out
+    """The three shared predict samples (gate (d)), once any delta passes condition (a), whatever (b) and (c) say. Each
+    gets only the decision question and the consensus card, never a delta's question or wording, and lists the
+    implications that would change the decision; predict-match then rules each delta against each list."""
+    if not any(dio.credit_origin(d.get("origin")) for d in depth_gate.deltas(run, keys)):
+        return []
+    q, cons = decision_question(run), depth_gate.baseline(run, keys)
+    card = dio.load_dict(dio.ddir(run) / "cards" / f"{cons}.json")  # in the spec: the sample never opens RUN/depth/
+    return [{"mode": "predict", "key": f"depth:predict:{n}", "question": q, "consensus_card": card,
+             "model": dio.MODEL, "budget": dict(SMALL)} for n in range(1, depth_gate.PREDICTORS + 1)]
 
 
 def s_predict_match(run, keys):
-    """One job matching every complete predict sample (key depth:predict:<delta>:<n>, as gate (d) reads it)."""
-    pairs = [{"delta": k[len("depth:predict:"):].rsplit(":", 1)[0], "sample": j}
-             for k, j in sorted(dio.complete_keys(run, "depth:predict:", keys).items())]
+    """One job ruling every delta past (a) against every complete predict sample (keys depth:predict:<n>, as gate (d)
+    reads them)."""
+    samples = [keys[f"depth:predict:{n}"] for n in range(1, depth_gate.PREDICTORS + 1)
+               if dio.key_state(run, f"depth:predict:{n}", keys) == "complete"]
+    pairs = [{"delta": d.get("id"), "sample": j} for d in depth_gate.deltas(run, keys)
+             if dio.credit_origin(d.get("origin")) for j in samples]
     return [{"mode": "predict-match", "key": "depth:predict-match", "pairs": pairs}] if pairs else []
 
 
@@ -282,7 +300,7 @@ STEPS = {  # step: (job type, spec builder, predecessor steps) in recipe order (
     "flags": ("collect", s_flags, ("chain",)),
     "referees": ("redteam", s_referees, ("chain",)),
     "redteam": ("redteam", s_redteam, ("chain",)),
-    "predict": ("redteam", s_predict, ("referees",)),
+    "predict": ("redteam", s_predict, ("chain",)),  # needs only (a): independent of the referees' (b) and (c)
     "predict-match": ("judge", s_predict_match, ("predict",)),
     "rederive": ("analyze", s_rederive, ("chain",)),
     "answer": ("analyze", s_answer, ("flags", "redteam", "predict-match", "rederive")),
@@ -356,6 +374,8 @@ def ready(run, step, keys=None):
                 "verify-batches calls until empty")
     if step == "chain" and not depth_rank.select(run, keys):
         return "no depth/selection.json: the rank is below its quorum or unsettled"
+    if step == "predict" and not decision_question(run) and build_specs(run, step, keys):
+        return "no decision question for the predict samples: PLAN.md needs its ## Frozen question section"
     return ""
 
 
@@ -435,6 +455,32 @@ def redteam_retry(run, keys):
     write_atomic(run / "jobs" / f"{rt['job']}.json", json.dumps(spec, indent=2, ensure_ascii=False))
     log_event(run, "depth", f"{rt['job']}: the depth red team ended {rt['state']} ({rt['why']}): sent back once")
     return {**rt, "retry": "sent back"}
+
+
+PREDICT_SENT_BACK = "sent back: predict sample "
+
+
+def predict_retry(run, keys):
+    """Review M6: a predict sample (key depth:predict:<n>) that ended failed, blocked or not_found is sent back exactly
+    once, as the depth red team is (redteam_retry): one lost sample would leave gate (d) false for every delta. Its
+    spec gains a `sent back:` hint, so it is pending and the next wave relaunches it. Returns the jobs sent back."""
+    run = run_dir(run)
+    out = []
+    for n in range(1, depth_gate.PREDICTORS + 1):
+        jid = keys.get(f"depth:predict:{n}")
+        state = dio.job_state(run, jid) if jid else None
+        if state not in depth_gate.FAILED:
+            continue
+        spec = jobs._spec(run, jid)
+        hints = [h for h in spec.get("hints") or [] if isinstance(h, str)] if isinstance(spec.get("hints"), list) else []
+        if any(h.startswith(PREDICT_SENT_BACK) for h in hints):
+            continue  # spent: it stays failed and (d) stays false
+        why = _redteam_end(run, jid, state)
+        spec["hints"] = hints + [f"{PREDICT_SENT_BACK}{state}: {why}. Answer from your spec alone"]
+        write_atomic(run / "jobs" / f"{jid}.json", json.dumps(spec, indent=2, ensure_ascii=False))
+        log_event(run, "depth", f"{jid}: predict sample ended {state} ({why}): sent back once")
+        out.append(jid)
+    return out
 
 
 def _redteam_spent(run, keys):
@@ -545,6 +591,7 @@ def specs(run, step, out=None):
     run = run_dir(run)
     keys = dio.keyed(run)
     redteam_retry(run, keys)  # a blocked or failed depth red team runs once more before any step after it
+    predict_retry(run, keys)  # and a failed predict sample, before predict-match is made without it
     if why := ready(run, step, keys):
         raise ValueError(why)
     if step in ("reconcile", "consensus", "inherited", "theses", "deepen", "rederive"):
@@ -568,6 +615,7 @@ def status(run, today=None):
     d = dio.ddir(run)
     keys = dio.keyed(run)
     rt = redteam_retry(run, keys)
+    predict_retry(run, keys)
     if dio.key_state(run, "analyze:reconcile", keys) in depth_gate.FAILED:
         dio.dump(d / "reconcile.json", {"status": "not run"})
     sel = depth_rank.select(run, keys, today)  # ValueError on an unreadable selection.json: main prints it
@@ -579,6 +627,7 @@ def status(run, today=None):
     psweep = promoted_sweep(run, sw, keys)
     keys = dio.keyed(run)
     h = depth_gate.hits(run, keys)
+    change = depth_gate.recommendation_change(run, keys)
     dio.dump(d / "flags.json", {"flags": depth_gate.build_flags(run, keys)})
     dio.dump(d / "gate.json", {"deltas": depth_gate.gate(run, keys=keys)})
     dio.dump(d / "swap.json", sw)
@@ -589,7 +638,8 @@ def status(run, today=None):
     out = {"quorum": q, "quorum_why": qwhy, "consumption": cons, "void": (d / "void.json").exists(),
            "selection": {"top": sel.get("top"), "slot": sel.get("slot")} if sel else None, "lead": sw.get("lead"),
            "credited": h["credited"],
-           "memo_first_line": None if q == "skipped" else depth_memo.first_line(cons, h["credited"]),
+           "memo_first_line": None if q == "skipped" else depth_memo.first_line(cons, h["credited"], change),
+           "recommendation_change": change,
            "verify_ids": premise_unsent(run, keys),
            "not_run": sorted([k for k, j in keys.items() if k.startswith(NOT_RUN) and dio.job_state(run, j) in depth_gate.FAILED]
                              + (["redteam"] if rt and rt["retry"] == "spent" else [])),

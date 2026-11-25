@@ -9,6 +9,15 @@ from common import run_dir
 
 ANSWER_KEYS = ("analyze:redteam", "analyze:redteam:retry:1", "analyze:redteam:retry:2")
 FAILED = ("failed", "blocked", "not_found")
+PREDICTORS = 3  # the shared predict samples, keys depth:predict:1..3 (gate (d))
+
+
+def baseline(run, keys=None):
+    """The consensus card's ID: the expert default the depth:consensus judge wrote (depth/cards/<job>.json) before any
+    delta existed, so the independent baseline gate (b) is judged against. None until that job completed."""
+    keys = dio.keyed(run) if keys is None else keys
+    j = keys.get("depth:consensus")
+    return j if j and dio.job_state(run, j) == "complete" else None
 
 
 def chain(run, keys=None):
@@ -30,13 +39,20 @@ def group(flag):
 
 
 def _target(t):
-    """A MAJOR's target as a string: the validators refuse any other type, but a file written over a done job's must
-    never crash a reader (gate() and swap() match targets as set members). None stays None (no target)."""
-    return t if isinstance(t, str) or t is None else str(t)
+    """A MAJOR's target as a string, stripped and lower-cased as card and delta IDs are (the validators refuse a target
+    that is no card or delta ID after the same folding): the validators refuse any other type, but a file written over
+    a done job's must never crash a reader (gate() and swap() match targets as set members). None stays None."""
+    return None if t is None else (t if isinstance(t, str) else str(t)).strip().lower()
+
+
+def _rows(rows):
+    return [r for r in rows if isinstance(r, str)] if isinstance(rows, list) else []
 
 
 def majors(run, keys=None):
-    """Every MAJOR of the complete referees and the depth red team: [{"id", "origin", "target", "claim", "rows"}]."""
+    """Every MAJOR of the complete referees and the depth red team: [{"id", "origin", "target", "claim", "rows",
+    "disputes"}] (disputes as written: the delta IDs it opposes, or anything else for gate (f) to fail closed on).
+    M3's `major` ruling with `major_rows` counts too (v1.3 review I1): id referee:M3:ruling:<delta>, on that delta."""
     keys = dio.keyed(run) if keys is None else keys
     out = []
     for _, j in sorted(dio.complete_keys(run, "referee:", keys).items()):
@@ -45,13 +61,20 @@ def majors(run, keys=None):
             if isinstance(m, dict):
                 out.append({"id": f"referee:{f.get('failure_mode')}:{j}:{m.get('rank')}",
                             "origin": f"referee:{f.get('failure_mode')}", "target": _target(m.get("target")),
-                            "claim": str(m.get("claim")), "rows": [r for r in m.get("rows") or [] if isinstance(r, str)]})
+                            "claim": str(m.get("claim")), "rows": _rows(m.get("rows")), "disputes": m.get("disputes")})
+        if f.get("failure_mode") == "M3":
+            for r in f.get("rulings") or []:
+                if isinstance(r, dict) and r.get("major") is True and isinstance(r.get("delta"), str) and _rows(
+                        r.get("major_rows")):
+                    t = _target(r["delta"])
+                    out.append({"id": f"referee:M3:ruling:{t}", "origin": "referee:M3", "target": t,
+                                "claim": str(r.get("why")), "rows": _rows(r["major_rows"]), "disputes": [t]})
     j = keys.get("redteam")
     if j and dio.job_state(run, j) == "complete":
         for n, m in enumerate(dio.load_dict(dio.ddir(run) / "redteam" / f"{j}.json").get("majors") or [], 1):
             if isinstance(m, dict):
                 out.append({"id": f"redteam:{j}:{n}", "origin": "redteam", "target": _target(m.get("target")),
-                            "claim": str(m.get("claim")), "rows": [r for r in m.get("rows") or [] if isinstance(r, str)]})
+                            "claim": str(m.get("claim")), "rows": _rows(m.get("rows")), "disputes": m.get("disputes")})
     return out
 
 
@@ -159,6 +182,16 @@ def build_flags(run, keys=None):
     return flags
 
 
+def m3_on_baseline(run, keys=None):
+    """Gate (b)'s input (v1.3): M3 ruled `absent` against the consensus card, never against depth/chain.json, which
+    the job that wrote the deltas also wrote (D9 d3: the chain had absorbed the departure). Read from M3's spec, as
+    depth.py s_referees writes it: the consensus card among its inputs and the chain not."""
+    keys = dio.keyed(run) if keys is None else keys
+    j, cons = keys.get("referee:M3"), baseline(run, keys)
+    ins = dio.spec(run, j).get("inputs") if j and cons else None
+    return isinstance(ins, list) and f"depth/cards/{cons}.json" in ins and "depth/chain.json" not in ins
+
+
 def m3_rulings(run, keys=None):
     keys = dio.keyed(run) if keys is None else keys
     j = keys.get("referee:M3")
@@ -179,38 +212,62 @@ def predict_matches(run, keys=None):
             if isinstance(m, dict) and isinstance(m.get("delta"), str) and isinstance(m.get("sample"), str)}
 
 
+def blocks(m, d, card_of):
+    """Gate (f), v1.3 review: a MAJOR counts against delta d only when it disputes d, inside its own scope. It targets
+    d (a MAJOR on a delta disputes it), or it targets d's card or another delta of that card and its `disputes` list
+    names d. A MAJOR that agrees with d or is neutral to it lists none, and never blocks it, even when it argues from
+    d's premise rows (D9 d2, d3). A MAJOR on another card, the consensus card included, never blocks d. Without a
+    valid `disputes` list (a v1.2 file, or one written over a done job's), a missing stance means disputes: the MAJOR
+    blocks d when it targets d or d's card, as v1.2 did (fail closed). card_of: {delta ID: its card}."""
+    did, card, t = _target(d.get("id")), _target(d.get("card")), m["target"]
+    if t == did:
+        return True
+    if not (t == card or card_of.get(t) == card):
+        return False
+    disp = m.get("disputes")
+    if isinstance(disp, list) and all(isinstance(x, str) for x in disp):
+        return did in {_target(x) for x in disp}
+    return t == card
+
+
 def gate(run, answers=None, keys=None):
-    """The credited-departure gate (R1.12), per delta: conditions (a)-(f) and whether all hold. (e): every premise row
-    is a usable, verified evidence row (never a calc row). (f): no row-backed MAJOR on the delta or on its card stands
-    unrejected (M3's own `major` ruling does not deny credit by itself). answers: the flag answers to apply (default:
-    every complete analyze:redteam job's)."""
+    """The credited-departure gate (R1.12), per delta: conditions (a)-(f) and whether all hold. (b): M3 rules it
+    absent from the consensus card (m3_on_baseline). (d): the three shared predict samples, given only the decision
+    question and the consensus card, ran for every delta past (a), and none of their lists states it. (e): every
+    premise row is a usable, verified evidence row (never a calc row). (f): no row-backed MAJOR that disputes the delta
+    stands unrejected (blocks; M3's `major` ruling counts only with usable `major_rows`). answers: the flag answers to apply (default: every complete analyze:redteam job's)."""
     run = run_dir(run)
     keys = dio.keyed(run) if keys is None else keys
     led = dio.ledger(run)
     mat = dio.materiality(run)
     m3 = m3_rulings(run, keys)
+    on_baseline = m3_on_baseline(run, keys)
     answers = merged_answers(run, keys) if answers is None else answers
     pm = predict_matches(run, keys)
     mj = majors(run, keys)
+    samples = [keys.get(f"depth:predict:{n}") for n in range(1, PREDICTORS + 1)]
+    done = [s for s in samples if s and dio.job_state(run, s) == "complete"]
+    ds = deltas(run, keys)
+    card_of = {_target(d.get("id")): _target(d.get("card")) for d in ds}
     out = []
-    for d in deltas(run, keys):
+    for d in ds:
         did = d.get("id")
         r = m3.get(did) or {}
         e = d.get("effect") if isinstance(d.get("effect"), dict) else {}
-        samples = [keys.get(f"depth:predict:{did}:{n}") for n in (1, 2, 3)]
-        done = [s for s in samples if s and dio.job_state(run, s) == "complete"]
         prem = [x for x in d.get("premise_rows") or [] if isinstance(x, str)]
-        mine = {x for x in (did, d.get("card")) if isinstance(x, str)}  # a MAJOR on the delta or on its card
         cond = {
             "a": dio.credit_origin(d.get("origin")),
-            "b": r.get("absent") is True,
+            "b": on_baseline and r.get("absent") is True,
             "c": r.get("material") is True and (e.get("kind") in ("flip", "bar") or (
                 e.get("kind") == "number" and dio.num(e.get("change")) and abs(e["change"]) > mat)),
-            "d": len(done) == 3 and all(pm.get((did, s)) is False for s in done),
+            "d": len(done) == PREDICTORS and all(pm.get((did, s)) is False for s in done),
             "e": bool(prem) and all(dio.usable(led, x) and dio.verified(led, x) and led[x].get("type") != "INFERENCE"
                                     for x in prem),
             # Conductor ruling 2026-11-25: red-team MAJORs count in (f) as well as referee ones (row-backed and rejectable, so stricter is the safe direction).
-            "f": not any(m["target"] in mine and standing(m, led, answers) for m in mj),
+            # v1.3 reverses the earlier conductor ruling that a MAJOR on a card blocks all of that card's deltas: a
+            # card-level MAJOR now blocks only the deltas its `disputes` list names (D9 failure analysis, finding 6;
+            # v1.3 review C1, I1). A card MAJOR with no stance still blocks them all (fail closed).
+            "f": not any(blocks(m, d, card_of) and standing(m, led, answers) for m in mj),
         }
         out.append({"id": did, "origin": d.get("origin"), "card": d.get("card"), "conditions": cond,
                     "credited": all(cond.values())})
@@ -291,6 +348,32 @@ def swap(run, keys=None):
     return {"top": top, "slot": slot, "lead": lead, "swapped": lead != top, "reasons": why, "promoted": promoted,
             "slot_failures": slot_failed,
             "consensus_leads": bool(why) and lead == cons and top != cons}
+
+
+def recommendation_change(run, keys=None):
+    """How the final recommendation left the expert default, or None when it kept it (the memo's opening line, v1.3):
+    the lead card (swap) is another card holding another position_id than the consensus card, or a complete depth-answer
+    job (analyze:redteam or a retry) wrote `"expert_default": "changed"`. {"from": <consensus card>, "to": <the lead
+    card, or the consensus card>, "by": ["rank:<card>" (the rank put it on top) or "swap:<card>" (the swap rule led
+    with it), and/or "<answer key>:<job>"]}."""
+    keys = dio.keyed(run) if keys is None else keys
+    cons = baseline(run, keys)
+    if not cons:
+        return None
+    cards = dio.live_cards(run, keys)
+    sw = swap(run, keys)
+    lead = sw.get("lead")
+    by = []
+    if lead and lead != cons:
+        pos = (cards.get(lead) or {}).get("position_id")
+        if pos is None or pos != (cards.get(cons) or {}).get("position_id"):
+            by.append(f"{'swap' if sw.get('swapped') else 'rank'}:{lead}")  # what moved it: the swap rule or the rank
+    for k in ANSWER_KEYS:
+        j = keys.get(k)
+        if j and dio.job_state(run, j) == "complete" and dio.load_dict(
+                dio.ddir(run) / "answers" / f"{j}.json").get("expert_default") == "changed":
+            by.append(f"{k}:{j}")
+    return {"from": cons, "to": lead or cons, "by": by} if by else None
 
 
 def hits(run, keys=None):
