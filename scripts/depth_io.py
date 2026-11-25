@@ -257,3 +257,30 @@ def own_rows(run, cid, led, keys=None):
     """The usable rows the card's own screens and sweep captured."""
     js = set(screen_jobs(run, cid, keys))
     return {rid for rid, r in led.items() if r.get("job") in js and usable(led, rid)}
+
+
+# The sections of references/depth-modes.md a launch prompt can name (status.py mark-launch, engine/wave.js)
+SECTIONS = ("sweep", "screen", "long-list", "write", "grade", "arm-b")  # plus every jobs.DEPTH_MODES name
+
+
+def section_for(run, spec):
+    """The references/depth-modes.md section a job's agent reads first, or None (every baseline job): a depth mode's
+    own section; `sweep` or `screen` for a depth collect job; under depth v1 also `write`, `grade`, and `long-list`
+    for a discovery run's first analysis. A spec's own `depth_section` (arm B of the pre-trial check) wins."""
+    s = spec.get("depth_section")
+    if isinstance(s, str) and (s in SECTIONS or s in jobs.DEPTH_MODES):
+        return s
+    if spec.get("mode") in jobs.DEPTH_MODES:
+        return spec["mode"]
+    t = spec.get("type")
+    if t == "collect" and spec.get("sweep"):
+        return "sweep"
+    if t == "collect" and isinstance(spec.get("card"), str):
+        return "screen"
+    if not depth_on(run):
+        return None
+    if t in ("write", "grade"):
+        return t
+    if t == "analyze" and spec.get("key") == "analyze" and is_discovery(run):
+        return "long-list"
+    return None

@@ -244,6 +244,10 @@ def mark_launch(run, typed=()):
             args = [{**a, "firecrawl": "off"} for a in args]
         if prior_jobs(run):  # a deep carry: engine/wave.js adds the paragraph on the source run's jobs (cards unchanged)
             args = [{**a, "carry": "deep"} for a in args]
+        import depth_io  # here, not at the top: it imports cards and merge
+        for a in args:  # the depth stage: engine/wave.js adds a paragraph naming the job's section of depth-modes.md
+            if sec := depth_io.section_for(run, specs[a["id"]]):
+                a["depth"] = sec
         extra, missing = {}, []
         if model_map(fl) is not None:  # P2: never refuse a job without a model; resolve it from the map, never edit the spec
             for a in args:
