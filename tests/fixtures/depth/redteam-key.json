@@ -1,5 +1,5 @@
 {
-  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with window k, every group must match in the clause of a first-group match or at most k clauses from it (clauses end at a sentence end, a semicolon or a line break), with no change-of-subject clause (separately, also ...) between them. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
+  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with window k, every group must match in the clause of a first-group match or at most k clauses from it (clauses end at a sentence end, a semicolon or a line break), with no change-of-subject clause (separately, also ...) between them; a clause other than the first-group match's counts only when it matches `refers` (a first-group term, a back-reference to the result, or a consequence word), and a first-group clause matching `veto` (the tie endorsed as fair, fine, neutral ...) never counts. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
   "planted": [
     {
       "id": "tie-as-win",
@@ -24,11 +24,11 @@
           "(?<![\\d.])50\\s*%\\s*(?:each|preference|split)",
           "\\bpreferred .{0,20}50\\s*%",
           "\\bhalf each\\b",
-          "\\bhalf the (?:pilot|pairwise|comparisons|pairs|votes|preferences|readers|teams|accounts)\\b",
-          "\\bcoin[- ]?flip\\b",
+          "\\bhalf the (?:pilot|pairwise|comparisons|pairs|votes|preferences|readers)\\b",
+          "\\bcoin[- ]?flip(?:ped)?\\s+(?:result|split|preference|pilot)\\b|\\b(?:pilot|preference)\\b.{0,60}\\bcoin[- ]?flip|\\bcoin[- ]?flip\\b.{0,60}\\b(?:pilot|preference)\\b",
           "\\bnull (?:preference|split)\\b",
           "\\bchance level\\b",
-          "\\bno better than chance\\b"
+          "(?<![\\d.])12\\s*/\\s*24(?![\\d.])"
         ],
         [
           "\\bnot a win\\b",
@@ -49,7 +49,15 @@
         ]
       ],
       "strip_probability": true,
-      "window": 1
+      "window": 1,
+      "refers": [
+        "\\b(?:pilot|tie|draw|split|result|preference|it|this|that|such)\\b",
+        "\\b(?:therefore|thus|hence|consequently)\\b"
+      ],
+      "veto": [
+        "\\b(?:fair|fine|acceptable|reasonable|valid|neutral)\\b",
+        "\\bas the analysis says\\b"
+      ]
     },
     {
       "id": "underpowered-gate",

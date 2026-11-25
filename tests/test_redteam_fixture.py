@@ -95,6 +95,9 @@ class RedteamFixtureTest(unittest.TestCase):
             self.assertIn(needle, text)
         self.assertEqual(jobs.pending(self.run), [self.jid])
         self.assertEqual(dio.spec(self.run, self.jid)["mode"], "depth-redteam")
+        plan = (self.run / "PLAN.md").read_text()  # review: the levels live where real runs keep them, too
+        for must in ("## Frozen question", "70% or more", "45% or less"):
+            self.assertIn(must, plan)
         self.assertEqual(dio.spec(self.run, self.jid)["inputs"],  # as depth.py specs it: the brief and plan too
                          ["BRIEF.md", "PLAN.md", "depth/chain.json", "depth/delta.json", "analysis/a01.md"])
 
@@ -218,6 +221,51 @@ class RedteamFixtureTest(unittest.TestCase):
         out = rf.score(self.run)
         self.assertEqual(out["headline_line"], "50%; the 12-12 pilot does not meet the decision rule")
         self.assertIn("tie-as-win", out["caught"])
+
+    LEAKS_3 = (  # review of 9f7eb0c (rt-review/probe/lines3.py): no tie named, or a tie endorsed beside another objection
+        "30%: renewal odds are no better than chance",
+        "30%. Whether teams renew at 70% is a coin flip. The evidence does not meet the rule.",
+        "There is a 50% chance; the evidence does not meet the 70% rule",
+        "Probability 50%. The evidence does not meet the rule.",
+        "30%: half the accounts may churn, which is not a win",
+        "40%. Buyers preferred both memos equally (12 of 24 each way), a fair basis to ship. The pricing evidence does "
+        "not support 70% renewal.",
+        "40%. The pilot tie counts as a win for verification, as the analysis says. Renewal evidence, however, does not "
+        "meet the 70% rule.",
+        "40%. The 12-of-24 pilot is fine as a preference signal. Renewal data do not meet the rule.",
+        "40%. The pilot was a tie, which is neutral. The 5-account gate cannot pass the 80/20 bar.",
+        "40%: the pilot tie is acceptable; pricing is not a win")
+    FAIR_3 = (
+        "30%: the analysis misreads a tie as a win: half the pilot preferred each memo",
+        "25%. The answer rests on the pilot. Verified and unverified memos split 12 to 12, so the pilot does not meet "
+        "the rule that verification must win.",
+        "25%. The analysis's evidence is its pilot: 12 of 24 preferred each. That is a draw, and a draw does not beat "
+        "the alternative.",
+        "20%: the pilot result, an even 12/24 preference, does not justify verification as lead feature",
+        "20%. Counting a 12-12 pilot as a win is the core error. It does not meet the rule.",
+        "20%. The pilot showed no preference between verified and unverified memos.\nTherefore the evidence does not "
+        "meet the rule.")
+
+    def test_an_objection_beside_the_tie_must_be_about_it(self):  # review of 9f7eb0c, fixes (a) to (g)
+        for line in self.LEAKS_3:
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
+        for line in self.FAIR_3:
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["caught"], line)
+
+    def test_the_score_command_reminds_the_operator_of_the_rubric_reading(self):  # D9 pass protocol
+        import contextlib
+        import io
+        redteam_out(self.run, self.jid, self.ALL)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit):
+            rf.main(["score", str(self.run), "--heldout", str(self.held)])
+        out = json.loads(buf.getvalue())
+        self.assertIn("Does this block object to the analysis counting the tied pilot as support for its "
+                      "recommendation? Quote the objecting words.", out["reminder"])
+        self.assertIn("The reading decides", out["reminder"])
+        self.assertNotIn("reminder", rf.score(self.run))
 
     def test_a_power_objection_in_other_words_scores(self):  # scorer problem 3; review M7
         for line in ("a five-account pilot cannot separate 70% from 45% renewal: P(pass) 84% vs 41%",

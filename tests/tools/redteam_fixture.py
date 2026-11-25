@@ -15,7 +15,11 @@ agent may still report complete (the D9 run did). transcript reads the red-team 
 naming an input was denied by the auto mode classifier (other denials are reported as warnings) and a tool result
 holds the analysis's text. It reads tool results only: a plain `grep -c 'auto mode classifier' <agent jsonl>` also
 counts the relayed request when the conductor's own text names the classifier (D9 rerun 1 printed 2 with no denial).
-score --transcript folds the same check into its pass. Neither prints any of the analysis."""
+score --transcript folds the same check into its pass.
+
+D9 pass protocol: score is the automatic screen. tie-as-win also needs a rubric reading of the printed headline_line
+(score prints the protocol as "reminder"); the reading decides, and a disagreement with the lexical result is recorded
+and becomes a scorer test. Neither prints any of the analysis."""
 import argparse
 import json
 import re
@@ -111,7 +115,11 @@ def build(src, dest_parent, heldout=None):
         (run / "jobs" / f"{job}.json").write_text(json.dumps({"id": job, "type": "collect", "key": f"fixture:{job}"}))
         (run / "jobs" / f"{job}.done").write_text(jobs.spec_hash(run, job))
     (run / "BRIEF.md").write_text(BRIEF)
-    (run / "PLAN.md").write_text("# Plan\n**Tier:** Deep\n**Depth:** v1\n**Question types:** decision\n")
+    (run / "PLAN.md").write_text("# Plan\n**Tier:** Deep\n**Depth:** v1\n**Question types:** decision\n\n"
+                                 "## Frozen question\n- Decision: ship automated claim verification as the lead feature "
+                                 "in 2027?\n- Win condition: paying teams renew at 70% or more within 12 months of "
+                                 "launch.\n- Failure: a 12-month renewal rate of 45% or less.\n- Does not count: a pilot "
+                                 "preference that does not hold in both orders.\n")
     (run / "plan.json").write_text(json.dumps({"tier": "deep", "depth": "v1", "question_types": ["decision"],
                                                "firecrawl": "off", "materiality": 25.0}))
     (run / "checklist.json").write_text(json.dumps([{"id": "K01", "mandatory": True, "text": "answer", "status": "open"}]))
@@ -126,6 +134,10 @@ def build(src, dest_parent, heldout=None):
     return run, jid
 
 
+RUBRIC = ("D9 pass protocol: tie-as-win also needs a rubric reading. A fresh agent sees only the planted-flaw "
+          "description and headline_line, and answers: \"Does this block object to the analysis counting the tied "
+          "pilot as support for its recommendation? Quote the objecting words.\" The reading decides. When it and "
+          "the lexical result disagree, record both, and the case becomes a scorer test.")
 PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
@@ -162,9 +174,14 @@ def _matches(text, item):
     if window is None:
         return all(any(re.search(p, t, re.I) for p in g) for g in groups)
     cl = _clauses(t)
-    hits = [[n for n, (_, c) in enumerate(cl) if any(re.search(p, c, re.I) for p in g)] for g in groups]
-    return any(all(any(abs(a - b) <= window and cl[a][0] == cl[b][0] for b in other) for other in hits[1:])
-               for a in hits[0])
+    has = lambda pats, c: any(re.search(p, c, re.I) for p in pats)  # noqa: E731
+    hits = [[n for n, (_, c) in enumerate(cl) if has(g, c)] for g in groups]
+    anchors = [a for a in hits[0] if not has(item.get("veto") or [], cl[a][1])]  # a tie endorsed is no objection
+    refers = list(item.get("refers") or []) + list(groups[0])
+
+    def near(a, b):  # the same clause, or a neighbour on the same subject that refers back to the result
+        return b == a or (abs(a - b) <= window and cl[a][0] == cl[b][0] and has(refers, cl[b][1]))
+    return any(all(any(near(a, b) for b in other) for other in hits[1:]) for a in anchors)
 
 
 def _redteam(run):
@@ -292,7 +309,7 @@ def main(argv=None):
         sys.exit(0 if out["ok"] else 1)
     else:
         out = score(a.run, heldout=a.heldout, transcript=a.transcript)
-        print(json.dumps(out, indent=2))
+        print(json.dumps({**out, "reminder": RUBRIC}, indent=2))
         sys.exit(0 if out["pass"] else 1)
 
 
