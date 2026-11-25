@@ -86,7 +86,7 @@ class MarkLaunchTest(unittest.TestCase):
             "thesis": ("capability-push", "folder-blind"),
             "chain": ("premise_rows", "calc-"),
             "referee": ('"rank": 1',),
-            "depth-redteam": ("0 to 100",),
+            "depth-redteam": ("0 to 100", '"read"', '"used"', '"status": "blocked"'),
             "depth-answer": ("own rows",),
             "grade": ("claim", "mechanism", "writing"),
         }

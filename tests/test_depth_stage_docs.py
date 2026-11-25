@@ -1,5 +1,6 @@
 """The depth stage's conductor and agent text (D3, D8; T8): the discovery playbook, references/depth-modes.md, and the
 lines added to engine.md and SKILL.md. The role cards themselves stay baseline bytes (tests/tools/baseline_diff.py)."""
+import re
 import unittest
 from pathlib import Path
 
@@ -30,7 +31,7 @@ class DepthStageDocsTest(unittest.TestCase):
                  "calc": "RUN/depth/calc.json", "deepen-rows": "RUN/depth/deepen-rows.json",
                  "chain": "RUN/depth/delta.json", "rederive": "phase1.json",
                  "depth-answer": "## Beyond the expert default", "arm-b": "deepen-rows.json",
-                 "depth-redteam": "measured: role / task / population / model / n", "referee": "M6:",
+                 "depth-redteam": "measured: <role> / <task> / <population> / <model> / <n>", "referee": "M6:",
                  "predict": "never open another file", "screen": "never read the cards", "sweep": '"sweep": {"families"',
                  "write": "[delta:<id>]", "grade": "python3 S/scripts/depth.py memo RUN RUN/deliverables/memo.md"}
         for name, must in files.items():
@@ -39,6 +40,19 @@ class DepthStageDocsTest(unittest.TestCase):
         self.assertIn("below_consensus_rows", section(text, "depth-rank"))
         self.assertIn("Never open `RUN/analysis/`", section(text, "referee"))
         self.assertIn("cite the calc row's input rows", section(text, "chain"))
+
+    def test_the_red_team_section_is_general(self):  # D9 red-team diagnosis: no fixture content, a fail-closed read
+        body = section((ROOT / "references" / "depth-modes.md").read_text(), "depth-redteam")
+        for gone in ("A tie is no win", "A scorer study cited about writers", "writers", "scorer"):
+            self.assertNotIn(gone, body)
+        # no row ID, and none of the red-team fixture's planted numbers or phrases (tests/tools/redteam_fixture.py)
+        self.assertIsNone(re.search(r"\b[a-z]\d{2}-\d{3}\b", body))
+        for fixture in ("12 of 24", "5 accounts", "3 of 5", "1.28", "renew", "claim verification", "Opus"):
+            self.assertNotIn(fixture, body)
+        for must in ('"status": "blocked"', "refused by a permission or a classifier", '"read"', '"used"',
+                     "is not a win", "is a win", "at least 80%", "at most 20%", "verbatim",
+                     "Judge against `used`", "every row ID the analysis cites"):
+            self.assertIn(must, body)
 
     def test_the_depth_stage_is_documented(self):  # D8
         eng = (ROOT / "references" / "engine.md").read_text()
