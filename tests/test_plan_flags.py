@@ -108,5 +108,43 @@ class PlanFlagsTest(unittest.TestCase):
         self.assertIsNone(common.model_id("gpt-6"))
 
 
+class ApprovalLineTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = run_init.new_run("x", root=f"{self.tmp.name}/research", day="2026-11-24")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self, text):
+        (self.run / "PLAN.md").write_text(text)
+        run_init.write_checklist(self.run)
+
+    def test_the_approval_line_records_the_flags_the_owner_approved(self):
+        import status
+        self.plan(PLAN)
+        status.log(self.run, "approval", "plan approved", "engine 1: before the first wave")
+        line = common.read_jsonl(self.run / "log.jsonl")[-1]
+        self.assertEqual(line["plan_flags"], PARSED)
+        self.assertEqual(status.approved_flags(self.run)["depth"], "v1")
+
+    def test_a_baseline_approval_line_is_unchanged(self):
+        import status
+        self.plan("**Tier:** Deep\n- [ ] K01 [M] a\n")
+        status.log(self.run, "approval", "plan approved", "engine 1: before the first wave")
+        self.assertEqual(sorted(common.read_jsonl(self.run / "log.jsonl")[-1]), ["detail", "event", "next", "ts"])
+        self.assertEqual(status.approved_flags(self.run), {})
+
+    def test_only_an_approval_after_the_latest_carry_counts(self):
+        import status
+        self.plan(PLAN)
+        status.log(self.run, "approval", "plan approved")  # the source run's approval, carried in its log
+        common.log_event(self.run, "carry", "carried from old", next_step="2: plan", mode="deep")
+        self.assertEqual(status.approved_flags(self.run), {})
+        self.assertEqual([e["event"] for e in common.log_since_carry(self.run)], ["carry"])
+        status.log(self.run, "approval", "plan approved")
+        self.assertEqual(status.approved_flags(self.run)["depth"], "v1")
+
+
 if __name__ == "__main__":
     unittest.main()

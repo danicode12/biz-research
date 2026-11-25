@@ -9,7 +9,8 @@ from datetime import datetime, timedelta, timezone
 
 import jobs
 import ledger_add
-from common import SKILL_DIR, active_path, append_jsonl, log_event, now_iso, parse_iso, read_jsonl, run_dir, run_mutex
+from common import (SKILL_DIR, active_path, append_jsonl, log_event, log_since_carry, now_iso, parse_iso, plan_flags,
+                    read_jsonl, run_dir, run_mutex)
 from jobs import summary as job_summary
 from resolve import load_ledger
 from usage import cut_by_limit, read_usage, usage_file
@@ -22,7 +23,19 @@ RETRY_MAX_S = 6 * 3600  # an agent-written Retry-After never pushes a retry furt
 FC_BUDGET = re.compile(r"\*\*Firecrawl credit budget:\*\*\s*([\d,]+)", re.I)
 FC_SEARCH_CREDITS = 2  # a Firecrawl search costs about 2 credits and a plain scrape 1; a stealth scrape costs more
 
-log = log_event  # status.py log RUN <event> <detail> --next <step>
+def log(run, event, detail, next_step=None):
+    """status.py log RUN <event> <detail> --next <step>. An `approval` line also records the depth-stage flags the
+    owner approved (plan_flags), when PLAN.md set any: resume reads them from the approval after the latest carry."""
+    pf = plan_flags(run) if event == "approval" else {}
+    log_event(run, event, detail, next_step, **({"plan_flags": pf} if pf else {}))
+
+
+def approved_flags(run):
+    """The plan flags logged by the latest approval after the latest carry line, else {} (never approved, or the
+    approval is the source run's)."""
+    ap = [e for e in log_since_carry(run) if e.get("event") == "approval"]
+    f = ap[-1].get("plan_flags") if ap else None
+    return f if isinstance(f, dict) else {}
 
 
 def grade_line(run):

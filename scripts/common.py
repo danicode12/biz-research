@@ -129,12 +129,22 @@ def claude_process():
     return None
 
 
-def log_event(run, event, detail, next_step=None):
-    """Append one decision to RUN/log.jsonl. `next_step` is where a resumed conductor continues."""
+def log_event(run, event, detail, next_step=None, **fields):
+    """Append one decision to RUN/log.jsonl. `next_step` is where a resumed conductor continues. `fields` (a carry's
+    mode, an approval's plan flags) are added after them; with none, the line is exactly the baseline's."""
     entry = {"ts": now_iso(), "event": event, "detail": detail}
     if next_step:
         entry["next"] = next_step
+    entry.update(fields)
     append_jsonl(run_dir(run) / "log.jsonl", entry)
+
+
+def log_since_carry(run):
+    """RUN/log.jsonl from the latest `carry` line on (that line included), or the whole log when there is none. A
+    carried log holds the source run's approval and stage lines: they never count for the new run."""
+    entries = read_jsonl(run_dir(run) / "log.jsonl")
+    last = max((n for n, e in enumerate(entries) if isinstance(e, dict) and e.get("event") == "carry"), default=0)
+    return [e for e in entries[last:] if isinstance(e, dict)]
 
 
 def research_root(run):
