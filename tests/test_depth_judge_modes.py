@@ -1,0 +1,259 @@
+"""Judge and red-team depth modes (D5 rank, D7) and the sweeps (D4): depth-rank, predict-match, referee, predict,
+the depth red team's three lines, and logged sweep families (T8)."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import depth_fixture as fx
+
+Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc (blueprint §3)
+               "why": "residential universe: Q2 applies only to commercial cards"}}
+Q2_PASS = {"Q2": {"pass": True, "rows": ["calc-002"], "why": "ties to the carried total"}}
+
+
+class RankTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        self.cons, (self.th,) = fx.seed_cards(self.run)
+        self.screen = fx.seed_screen(self.run, self.th, "a", rows=["drywood"])
+        self.own = f"{self.screen}-001"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rank(self, placements, key="depth-rank:1"):
+        return fx.finish(self.run, "judge", {"mode": "depth-rank", "key": key},
+                         lambda j: {f"depth/rank/{j}.json": {"placements": placements}})
+
+    def both(self, below=(), q2=None):
+        return [fx.placement(self.cons, {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}, order=1),
+                fx.placement(self.th, {**fx.passing(fx.DECISION_FIRST), **(q2 or Q2_NA)}, order=2,
+                             holds=[("C1", [self.own])], below=below)]
+
+    def test_rank_rejects_a_campaign_shaped_result(self):  # T8
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "depth-rank", "key": "depth-rank:1"},
+                               lambda j: {f"depth/rank/{j}.json": {"ranks": [{"strategy": "s", "rank": 1, "why": "w"}]},
+                                          f"analysis/judges/{j}.json": {"ranks": [{"strategy": "s", "rank": 1, "why": "w"}]}})
+        self.assertFalse(ok)
+        self.assertIn("campaign-shaped result", why)
+
+    def test_every_card_and_every_bar(self):
+        _, ok, why = self.rank(self.both(below=[self.own])[:1])
+        self.assertIn("place every card exactly once", why)
+        pl = self.both(below=[self.own])
+        del pl[0]["bars"]["D3"]
+        _, ok, why = self.rank(pl, key="k2")
+        self.assertIn("bars needs a verdict for D1, D2, D3, D4, Q1, Q2, B0", why)
+        pl = self.both(below=[self.own])
+        pl[0]["bars"]["D1"] = {"pass": True, "why": "no rows"}
+        _, ok, why = self.rank(pl, key="k3")
+        self.assertIn("a pass cites its rows", why)
+
+    def test_a_d2_pass_may_cite_only_its_win_row(self):  # bar_pass passes D2 on a dated win_row
+        pl = self.both(below=[self.own])
+        pl[0]["bars"]["D2"] = {"pass": True, "win_row": "c01-003", "why": "Firm Q won school work in 2025"}
+        _, ok, why = self.rank(pl)
+        self.assertTrue(ok, why)
+
+    def test_q2_na_cites_its_bridge_calc_row(self):  # bar_pass counts an N/A Q2 only with a calc row
+        for n, q2 in enumerate(({"na": True, "why": "residential"},
+                                {"na": True, "rows": ["c01-002"], "why": "residential"}), 1):
+            pl = self.both(below=[self.own])
+            pl[1]["bars"]["Q2"] = q2
+            _, ok, why = self.rank(pl, key=f"k{n}")
+            self.assertFalse(ok)
+            self.assertIn("Q2 N/A cites its bridge calc row", why)
+
+    def test_only_q2_may_be_na(self):
+        pl = self.both(below=[self.own])
+        pl[1]["bars"]["D1"] = {"na": True, "rows": ["calc-001"], "why": "not ours"}
+        _, ok, why = self.rank(pl)
+        self.assertFalse(ok)
+        self.assertIn("only Q2 may be na", why)
+
+    def test_bar_rows_are_lists_of_ids(self):
+        pl = self.both(below=[self.own])
+        pl[0]["bars"]["D1"] = {"pass": True, "rows": "calc-002", "why": "a string, not a list"}
+        _, ok, why = self.rank(pl)
+        self.assertFalse(ok)
+        self.assertIn("rows must be a list of row IDs", why)
+
+    def test_attack_holds_entries_are_well_formed(self):
+        bad = ["C1", {"claim": 1, "holds": True, "rows": [self.own]}, {"claim": "C1", "holds": "yes", "rows": [self.own]},
+               {"claim": "C1", "holds": True, "rows": self.own}, {"claim": "C1", "holds": True, "rows": [1]},
+               {"claim": "C1", "rows": [self.own]}]
+        for n, h in enumerate(bad, 1):
+            pl = self.both(below=[self.own])
+            pl[1]["attack_holds"] = [h]
+            _, ok, why = self.rank(pl, key=f"k{n}")
+            self.assertFalse(ok, h)
+            self.assertIn("each attack_holds entry needs claim (a consensus claim ID), holds (true|false) and rows", why)
+
+    def test_a_departure_below_consensus_in_its_tier_cites_its_own_screen_row(self):  # R1.8
+        _, ok, why = self.rank(self.both())
+        self.assertIn("sits below the consensus card in its tier", why)
+        _, ok, why = self.rank(self.both(below=["c02-002"]), key="k2")  # a row, but not one of its own screens
+        self.assertFalse(ok)
+        _, ok, why = self.rank(self.both(below=[self.own]), key="k3")
+        self.assertTrue(ok, why)
+
+    def test_a_departure_in_a_lower_tier_needs_no_below_consensus_row(self):  # R1.8 binds only within a tier
+        _, ok, why = self.rank(self.both(q2={"Q2": {"pass": False, "why": "no commercial tie-out"}}))
+        self.assertTrue(ok, why)
+
+    def test_below_consensus_rows_is_a_list_of_ids(self):
+        pl = self.both()
+        pl[1]["below_consensus_rows"] = [{"row": self.own}]
+        _, ok, why = self.rank(pl)
+        self.assertFalse(ok)
+        self.assertIn("below_consensus_rows must be a list of row IDs", why)
+
+
+class FundsTest(unittest.TestCase):
+    """B5 under the code rules: each fund led a round, on a usable dated row (a fundraising question)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name, qtypes=("fundraising",))
+        self.cons, (self.th,) = fx.seed_cards(self.run)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rank(self, funds, key="depth-rank:1"):
+        b5 = {"pass": True, "funds": funds, "why": "three lead funds"}
+        pl = [fx.placement(self.cons, {**fx.passing(("B6",)), "B5": b5}, order=2),
+              fx.placement(self.th, {**fx.passing(("B6",)), "B5": b5}, order=1)]
+        return fx.finish(self.run, "judge", {"mode": "depth-rank", "key": key},
+                         lambda j: {f"depth/rank/{j}.json": {"placements": pl}})
+
+    def test_each_fund_led_on_a_usable_dated_row(self):
+        good = [{"fund": f"Fund {x}", "led": True, "row": r} for x, r in (("A", "c01-001"), ("B", "c01-003"), ("C", "c02-002"))]
+        _, ok, why = self.rank(good)
+        self.assertTrue(ok, why)
+        for n, f in enumerate(({"fund": "Fund D", "row": "c01-001"}, {"fund": "Fund D", "led": False, "row": "c01-001"},
+                               {"fund": "Fund D", "led": True}, {"fund": "Fund D", "led": True, "row": "zz-999"},
+                               {"fund": "", "led": True, "row": "c01-001"}, "Fund D"), 1):
+            _, ok, why = self.rank(good + [f], key=f"k{n}")
+            self.assertFalse(ok, f)
+            self.assertIn('each B5 fund needs fund, "led": true and a usable dated row', why)
+
+
+class PredictRefereeRedteamTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name)
+        self.cons, (self.th,) = fx.seed_cards(self.run)
+        fx.seed_chain(self.run, self.cons, self.th)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_predict_answers_its_own_question(self):
+        q = "Which termite segment in the metro grows fastest?"
+        _, ok, why = fx.finish(self.run, "redteam", {"mode": "predict", "key": "depth:predict:d1:1", "question": q},
+                               lambda j: {f"depth/predict/{j}.json": {"question": q, "answer": "drywood"}})
+        self.assertTrue(ok, why)
+        _, ok, why = fx.finish(self.run, "redteam", {"mode": "predict", "key": "depth:predict:d1:2", "question": q},
+                               lambda j: {f"depth/predict/{j}.json": {"question": "another", "answer": "x"}})
+        self.assertIn("verbatim", why)
+
+    def test_predict_match_rules_every_pair(self):
+        pairs = [{"delta": "d1", "sample": "r01"}, {"delta": "d1", "sample": "r02"}]
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m1", "pairs": pairs},
+                               lambda j: {f"depth/predict-match/{j}.json": {"matches": [
+                                   {"delta": "d1", "sample": "r01", "stated": True, "quote": ""}]}})
+        self.assertIn("missing d1/r02", why)
+        _, ok, why = fx.finish(self.run, "judge", {"mode": "predict-match", "key": "m2", "pairs": pairs},
+                               lambda j: {f"depth/predict-match/{j}.json": {"matches": [
+                                   {"delta": "d1", "sample": "r01", "stated": True, "quote": ""},
+                                   {"delta": "d1", "sample": "r02", "stated": False}]}})
+        self.assertIn("a stated match quotes the sample", why)
+
+    def referee(self, fm, body, key=None):
+        return fx.finish(self.run, "redteam", {"mode": "referee", "failure_mode": fm, "key": key or f"referee:{fm}"},
+                         lambda j: {f"depth/referees/{j}.json": body})
+
+    def test_referees(self):
+        major = lambda n: {"rank": n, "target": "d1", "claim": "x", "rows": []}  # noqa: E731
+        _, ok, why = self.referee("M4", {"failure_mode": "M4", "majors": [major(1), major(2), major(3), major(4)]})
+        self.assertIn("at most three", why)
+        _, ok, why = self.referee("M3", {"failure_mode": "M3", "majors": [], "rulings": []}, key="m3a")
+        self.assertIn("M3 rules every delta: d1", why)
+        _, ok, why = self.referee("M3", {"failure_mode": "M3", "majors": [major(1)], "rulings": [fx.ruling("d1")]})
+        self.assertTrue(ok, why)
+        _, ok, why = self.referee("M6", {"failure_mode": "M4", "majors": []})
+        self.assertIn('"failure_mode": "M6"', why)
+        _, ok, why = self.referee("M6", {"failure_mode": "M6", "majors": [{**major(1), "rows": [1]}]}, key="m6b")
+        self.assertIn("each major needs rank", why)
+
+    def test_the_depth_red_team_writes_its_three_lines(self):  # R2 step-3 lines
+        good = {"headline": {"probability": 55, "line": "55% that commercial entry meets the win condition"},
+                "power": [{"line": "n=5 pilot accounts cannot separate go from no-go", "separates": False}],
+                "measured": [{"cited": "c02-003", "line": "measured: analysts / survey / metro firms / none / 40",
+                              "mismatch": False}],
+                "majors": [{"target": "d1", "claim": "drywood growth is one survey", "rows": ["c02-003"]}]}
+
+        def files(body):
+            return lambda j: {f"analysis/{j}.redteam.md": "# Red team", f"depth/redteam/{j}.json": body}
+        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "redteam"}, files(good))
+        self.assertTrue(ok, why)
+        bad = {**good, "measured": [{"cited": "c02-003", "line": "measured: analysts", "mismatch": True}]}
+        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "rt2"}, files(bad))
+        self.assertIn("measured: role / task / population / model / n", why)
+        bad = {**good, "headline": {"probability": 155, "line": "155%"}}
+        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "rt3"}, files(bad))
+        self.assertIn('"headline": {"probability"', why)
+        bad = {**good, "majors": [{"target": "d1", "claim": "x", "rows": [None]}]}
+        _, ok, why = fx.finish(self.run, "redteam", {"mode": "depth-redteam", "key": "rt4"}, files(bad))
+        self.assertIn("majors lists each finding", why)
+
+
+class SweepTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = fx.make_run(self.tmp.name, qtypes=("discovery",))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sweep(self, block, queries, key="screen:j01:b", must=()):
+        tsv = "tool\tlang\tquery\tresults\tkept\n" + "".join(f"websearch\ten\t{q}\t10\t1\n" for q in queries)
+        return fx.finish(self.run, "collect", {"question": "sweep", "key": key, "sweep": True, "card": "j01",
+                                               "must_include": list(must)},
+                         lambda j: {f"evidence/{j}.jsonl": json.dumps(fx.row(f"{j}-001", *fx.SCREEN_ROWS["drywood"], "s")) + "\n",
+                                    f"searchlog/{j}.tsv": tsv},
+                         result={"sweep": block})
+
+    def test_every_sweep_query_is_logged(self):
+        _, ok, why = self.sweep(fx.sweep_block(), fx.sweep_queries()[:3])
+        self.assertIn("log every sweep query", why)
+        _, ok, why = self.sweep(fx.sweep_block(), fx.sweep_queries(), key="k2")
+        self.assertTrue(ok, why)
+
+    def test_the_second_sweep_searches_what_the_first_did_not(self):
+        _, ok, why = self.sweep(fx.sweep_block(), fx.sweep_queries(), key="sweep2:j01", must=["openvc"])
+        self.assertIn("must also search openvc", why)
+
+    def test_a_result_without_a_sweep_block(self):
+        _, ok, why = self.sweep(None, [], key="k3")
+        self.assertIn('needs "sweep"', why)
+
+    def test_found_names_and_competitor_names_are_names(self):  # the recall control reads them as the players are
+        for n, block in enumerate(({**fx.sweep_block(), "found_names": ["Firm Q", 7]},
+                                   {**fx.sweep_block(), "found_names": ["Firm Q", " "]}), 1):
+            _, ok, why = self.sweep(block, fx.sweep_queries(), key=f"f{n}")
+            self.assertFalse(ok)
+            self.assertIn("sweep.found_names lists names", why)
+        block = {**fx.sweep_block(), "competitors": [{"name": ["Firm Q"], "row": ""}]}
+        _, ok, why = self.sweep(block, fx.sweep_queries(), key="c1")
+        self.assertFalse(ok)
+        self.assertIn("each competitor needs a name", why)
+
+
+if __name__ == "__main__":
+    unittest.main()

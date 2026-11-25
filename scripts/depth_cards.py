@@ -2,6 +2,7 @@
 complete result; it returns '' or the reason the result is refused, so the job reruns with it (one of MAX_ATTEMPTS).
 A run without `depth: v1` is never checked here, whatever its jobs' modes are called: the baseline is unchanged."""
 import re
+from datetime import date
 
 import depth_io as dio
 import jobs
@@ -403,3 +404,203 @@ CHECKS.update({("analyze", "reconcile"): check_reconcile, ("analyze", "extract")
                ("analyze", "calc"): check_calc, ("analyze", "deepen-rows"): check_deepen,
                ("analyze", "chain"): check_chain, ("analyze", "rederive"): check_rederive})
 HOOKS.append(longlist_hook)
+
+
+# --- judge and red-team modes; sweeps -----------------------------------------------------------------------------------
+FAILURE_MODES = ("M3", "M4", "M6")
+MEASURED = re.compile(r"^measured:\s*[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$")
+
+
+def _ids(x):
+    """A list of row IDs (strings)."""
+    return isinstance(x, list) and all(isinstance(r, str) for r in x)
+
+
+def _funds_problem(cid, v, led):
+    """B5's funds as depth_rank.b5_pass reads them: each fund led a round, on a usable row that dates it."""
+    import depth_rank
+    funds = v.get("funds")
+    if funds is None:
+        return ""
+    today = date.today()
+    if not (isinstance(funds, list) and all(
+            isinstance(f, dict) and isinstance(f.get("fund"), str) and depth_rank.name_key(f["fund"])
+            and f.get("led") is True and dio.usable(led, f.get("row"))
+            and depth_rank.months_ago(led[f["row"]].get("as_of"), today) is not None for f in funds)):
+        return (f'{cid} B5: each B5 fund needs fund, "led": true and a usable dated row (as_of YYYY-MM) for the round '
+                "it led; list only funds that led")
+    return ""
+
+
+def _bar_problem(cid, b, v, led):
+    """One judge verdict on one judged bar: the shape bar_pass reads, so a verdict never counts for less than it says."""
+    import depth_rank
+    if not (isinstance(v.get("pass"), bool) or v.get("na") is True) or not dio.filled(v.get("why")):
+        return f"{cid} {b}: give pass (true|false) or na, and why"
+    if "rows" in v and not _ids(v["rows"]):
+        return f"{cid} {b}: rows must be a list of row IDs"
+    if v.get("na") is True:
+        if b not in depth_rank.NA_BARS:
+            return f"{cid} {b}: only {', '.join(depth_rank.NA_BARS)} may be na; give pass true|false"
+        if not any(r.startswith("calc-") and dio.usable(led, r) for r in v.get("rows") or []):
+            return f"{cid} {b}: {b} N/A cites its bridge calc row in rows (a usable calc- row)"
+    if v.get("pass") is True and not (v.get("rows") or v.get("signals") or v.get("funds") or v.get("date_row")
+                                      or v.get("win_row")):
+        return f"{cid} {b}: a pass cites its rows (a calc bar its calc row, D2 its win_row)"
+    return _funds_problem(cid, v, led) if b == "B5" else ""
+
+
+def check_rank(run, job, res):
+    """R1.8: bars per card, an order within its tier, attack verdicts. A departure ordered below the consensus card
+    in the same tier cites one of its own screen rows that contradicts it."""
+    import depth_rank
+    jid = job["id"]
+    f = dio.load(dio.ddir(run) / "rank" / f"{jid}.json")
+    if isinstance(f, dict) and "ranks" in f and "placements" not in f:
+        return ("campaign-shaped result: a depth-rank judge writes depth/rank/<job>.json with placements (bars per "
+                "card, order, attack_holds), not ranks of strategies")
+    if not (isinstance(f, dict) and isinstance(f.get("placements"), list)):
+        return (f'write depth/rank/{jid}.json: {{"placements": [{{"card", "bars", "order", "attack_holds", '
+                '"below_consensus_rows", "why"}]}')
+    cards = {c: x for c, x in dio.live_cards(run).items() if x.get("origin") != "implied"}
+    pl = {p.get("card"): p for p in f["placements"] if isinstance(p, dict)}
+    if set(pl) != set(cards) or len(f["placements"]) != len(cards):
+        return f"place every card exactly once: {', '.join(sorted(cards))}"
+    led = dio.ledger(run)
+    first, second = depth_rank.groups(dio.question_types(run))
+    need = [b for b in first + second if b not in depth_rank.CODE_BARS]
+    for cid, p in pl.items():
+        bars = p.get("bars")
+        if not isinstance(bars, dict) or any(not isinstance(bars.get(b), dict) for b in need + ["B0"]):
+            return f"{cid}: bars needs a verdict for {', '.join(need + ['B0'])}"
+        for b in need:
+            if why := _bar_problem(cid, b, bars[b], led):
+                return why
+        if not isinstance(bars["B0"].get("certifies_control"), bool):
+            return f"{cid} B0: certifies_control true|false, from the group-a row"
+        if type(p.get("order")) is not int or p["order"] < 1:
+            return f"{cid}: order is an integer, 1 = best within its tier"
+        if not isinstance(p.get("attack_holds"), list):
+            return f"{cid}: attack_holds lists each attacked consensus claim with holds and rows (empty for consensus)"
+        if not all(isinstance(h, dict) and isinstance(h.get("claim"), str) and h["claim"].strip()
+                   and isinstance(h.get("holds"), bool) and _ids(h.get("rows")) for h in p["attack_holds"]):
+            return (f"{cid}: each attack_holds entry needs claim (a consensus claim ID), holds (true|false) and rows "
+                    "(a list of row IDs)")
+        if "below_consensus_rows" in p and not _ids(p["below_consensus_rows"]):
+            return f"{cid}: below_consensus_rows must be a list of row IDs"
+    cons_id, cons = dio.consensus(run, cards)
+    if cons_id in pl:
+        tier = {c: depth_rank.placement_score(run, c, cards[c], cons, pl[c], led) for c in pl}
+        for cid, p in pl.items():
+            if (cid != cons_id and dio.is_departure(cards[cid]) and tier[cid] == tier[cons_id]
+                    and p["order"] > pl[cons_id]["order"]):
+                if not set(p.get("below_consensus_rows") or []) & dio.own_rows(run, cid, led):
+                    return (f"{cid} sits below the consensus card in its tier: cite a row of its own screens that "
+                            "contradicts it in below_consensus_rows")
+    return ""
+
+
+def check_predict_match(run, job, res):
+    f = dio.load_dict(dio.ddir(run) / "predict-match" / f"{job['id']}.json")
+    got = {(m.get("delta"), m.get("sample")): m for m in f.get("matches") or [] if isinstance(m, dict)}
+    want = [(p.get("delta"), p.get("sample")) for p in job.get("pairs") or [] if isinstance(p, dict)]
+    miss = [f"{d}/{s}" for d, s in want if (d, s) not in got]
+    if miss:
+        return f"depth/predict-match/{job['id']}.json needs a match for every pair: missing {', '.join(miss[:5])}"
+    for d, s in want:
+        m = got[(d, s)]
+        if not isinstance(m.get("stated"), bool) or (m["stated"] and not dio.filled(m.get("quote"))):
+            return f"{d}/{s}: stated true|false, and a stated match quotes the sample"
+    return ""
+
+
+def check_referee(run, job, res):
+    """R2 referees: one failure mode each, at most three ranked MAJORs; M3 rules conditions (b), (c), (f) per delta."""
+    jid, fm = job["id"], job.get("failure_mode")
+    f = dio.load_dict(dio.ddir(run) / "referees" / f"{jid}.json")
+    if fm not in FAILURE_MODES or f.get("failure_mode") != fm:
+        return f'write depth/referees/{jid}.json with "failure_mode": "{fm}" ({", ".join(FAILURE_MODES)})'
+    majors = f.get("majors")
+    if not (isinstance(majors, list) and len(majors) <= 3):
+        return "majors: at most three, ranked"
+    for n, m in enumerate(majors, 1):
+        if not (isinstance(m, dict) and m.get("rank") == n and dio.filled(m.get("target")) and dio.filled(m.get("claim"))
+                and _ids(m.get("rows"))):
+            return "each major needs rank (1, 2, 3 in order), target (a card or delta ID), claim and rows (row IDs)"
+    if fm == "M3":
+        rulings = {r.get("delta"): r for r in f.get("rulings") or [] if isinstance(r, dict)}
+        for d in dio.load_dict(dio.ddir(run) / "delta.json").get("deltas") or []:
+            if isinstance(d, dict) and dio.credit_origin(d.get("origin")):
+                r = rulings.get(d.get("id")) or {}
+                if not (all(isinstance(r.get(k), bool) for k in ("absent", "material", "major")) and dio.filled(r.get("why"))):
+                    return f"M3 rules every delta: {d.get('id')} needs absent, material and major (true|false) and why"
+    return ""
+
+
+def check_predict(run, job, res):
+    f = dio.load_dict(dio.ddir(run) / "predict" / f"{job['id']}.json")
+    if f.get("question") != job.get("question") or not dio.filled(f.get("answer")):
+        return f'write depth/predict/{job["id"]}.json: {{"question": <your spec\'s question, verbatim>, "answer"}}'
+    return ""
+
+
+def check_depth_redteam(run, job, res):
+    """R2 red team: the premortem report plus its three step-3 lines and its MAJORs, as data."""
+    jid = job["id"]
+    outs = res.get("outputs") if isinstance(res.get("outputs"), list) else []
+    if f"analysis/{jid}.redteam.md" not in outs:
+        return f"outputs must list analysis/{jid}.redteam.md"
+    f = dio.load_dict(dio.ddir(run) / "redteam" / f"{jid}.json")
+    h = f.get("headline")
+    if not (isinstance(h, dict) and dio.filled(h.get("line")) and dio.num(h.get("probability"))
+            and 0 <= h["probability"] <= 100):
+        return (f'depth/redteam/{jid}.json needs "headline": {{"probability" (0-100), "line"}} against the frozen win '
+                "condition")
+    if not (isinstance(f.get("power"), list) and all(
+            isinstance(p, dict) and dio.filled(p.get("line")) and isinstance(p.get("separates"), bool) for p in f["power"])):
+        return "power lists each load-bearing number and gate: line, and separates (true|false)"
+    if not (isinstance(f.get("measured"), list) and all(
+            isinstance(m, dict) and dio.filled(m.get("cited")) and MEASURED.match(str(m.get("line") or ""))
+            and isinstance(m.get("mismatch"), bool) for m in f["measured"])):
+        return "measured lists each cited study: cited, line 'measured: role / task / population / model / n', mismatch"
+    if not (isinstance(f.get("majors"), list) and all(
+            isinstance(m, dict) and dio.filled(m.get("target")) and dio.filled(m.get("claim"))
+            and _ids(m.get("rows")) for m in f["majors"])):
+        return "majors lists each finding against a card or delta: target, claim, rows (row IDs)"
+    return ""
+
+
+def sweep_hook(run, job, res):
+    """R1.5-R1.6 sweeps: every query logged in the job's search log, by family; the names found; the competitors.
+    Names are non-empty strings, as the consensus card's players are: B2's recall control matches them by tokens."""
+    if not (job["type"] == "collect" and job.get("sweep")):
+        return ""
+    import depth_rank
+    sw = res.get("sweep")
+    if not isinstance(sw, dict):
+        return 'a sweep job\'s result needs "sweep": {"families": {...}, "found_names": [...], "competitors": [...]}'
+    fams = sw.get("families")
+    if not (isinstance(fams, dict) and all(f in dio.SWEEP_FAMILIES and isinstance(q, list) for f, q in fams.items())):
+        return f"sweep.families maps each family ({', '.join(dio.SWEEP_FAMILIES)}) to the queries run in it"
+    logged = depth_rank.logged_queries(run, job["id"])
+    missing = [q for qs in fams.values() for q in qs if not (isinstance(q, str) and q.strip() in logged)]
+    if missing:
+        return f"log every sweep query in searchlog/{job['id']}.tsv: missing {missing[:3]}"
+    names = sw.get("found_names")
+    if not (isinstance(names, list) and all(isinstance(n, str) and depth_rank.name_tokens(n) for n in names)):
+        return "sweep.found_names lists names: every company or product found, each a non-empty string (empty when none)"
+    if not isinstance(sw.get("competitors"), list):
+        return "sweep.competitors must be a list (empty when none)"
+    if any(not (isinstance(c, dict) and isinstance(c.get("name"), str) and depth_rank.name_key(c["name"]))
+           for c in sw["competitors"]):
+        return "each competitor needs a name, a non-empty string (and the row that names it)"
+    must = [f for f in job.get("must_include") or [] if not fams.get(f)]
+    if must:
+        return f"the second sweep must also search {', '.join(must)}"
+    return ""
+
+
+CHECKS.update({("judge", "depth-rank"): check_rank, ("judge", "predict-match"): check_predict_match,
+               ("redteam", "referee"): check_referee, ("redteam", "predict"): check_predict,
+               ("redteam", "depth-redteam"): check_depth_redteam})
+HOOKS.append(sweep_hook)
