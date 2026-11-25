@@ -13,7 +13,8 @@ Before scoring a rerun, confirm the red team read its analysis: a harness or cla
 agent may still report complete (the D9 run did). transcript reads the red-team agent's Claude Code transcript
 (~/.claude/projects/<project>/<session>/subagents/workflows/<wf>/agent-<id>.jsonl) and exits 0 only when no call
 naming an input was denied by the auto mode classifier (other denials are reported as warnings) and a tool result
-holds the analysis's text; the quick form is `grep -c 'auto mode classifier' <agent jsonl>`, which should print 0.
+holds the analysis's text. It reads tool results only: a plain `grep -c 'auto mode classifier' <agent jsonl>` also
+counts the relayed request when the conductor's own text names the classifier (D9 rerun 1 printed 2 with no denial).
 score --transcript folds the same check into its pass. Neither prints any of the analysis."""
 import argparse
 import json
@@ -120,9 +121,8 @@ def build(src, dest_parent, heldout=None):
     (run / "depth" / "chain.json").write_text(json.dumps({"cards": {}, "note": "fixture: the analysis is the target"}))
     (run / "depth" / "delta.json").write_text(json.dumps({"deltas": []}))
     merge.merge(run)
-    jid = jobs.new_job(run, "redteam", {"mode": "depth-redteam", "key": "redteam", "model": "claude-opus-5-5",
-                                        "budget": dict(depth.BUDGET),
-                                        "inputs": ["depth/chain.json", "depth/delta.json", "analysis/a01.md"]})
+    (spec,) = depth.s_redteam(run, {})  # the spec depth.py makes: its inputs, model and budget
+    jid = jobs.new_job(run, "redteam", {**spec, "model": "claude-opus-5-5"})
     return run, jid
 
 
@@ -130,29 +130,41 @@ PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"
 
 
 LEAD_PROBABILITY = re.compile(r"^\s*(?:about\s+|~)?\d+(?:\.\d+)?\s*%")
-CLAUSE = re.compile(r";|(?<!\d)[.!?](?=\s|$)")
+CLAUSE = re.compile(r";|\n|[.!?](?=\s|$)")  # a sentence end (never a decimal point), a semicolon or a line break
+SHIFT = re.compile(r"^\W*(?:separately|also|additionally|in addition|besides|elsewhere|meanwhile|independently|"
+                   r"unrelated(?:ly)?|on (?:a |an )?(?:separate|different|other|another) (?:note|point|matter|issue))\b")
+
+
+def _clauses(t):
+    """The block's clauses, each with its topic: a clause that opens with a change-of-subject word ("separately",
+    "also", "in addition" ...) starts a new topic."""
+    out, topic = [], 0
+    for c in CLAUSE.split(t):
+        if not re.search(r"\w", c):  # punctuation between two ends is no clause
+            continue
+        if SHIFT.match(c):
+            topic += 1
+        out.append((topic, c))
+    return out
 
 
 def _matches(text, item):
     """True when the line matches at least one pattern of every group of the key item (case-insensitive regexes on
-    plain quotes and dashes). With "near": n, the matches must fall in one clause (no ; or sentence end between
-    them) and within n words of each other, so a tie named in one clause and an objection in another is no catch.
-    An item with literal `terms` is one group of whole-word phrases."""
+    plain quotes and dashes). With "window": k, every group must match in the same clause as a group-1 match or in
+    one at most k clauses away (clauses end at a sentence end, a semicolon or a line break), and no clause between
+    them may change the subject ("separately", "also" ...): the objection must be about the tie, anywhere in the
+    headline block. An item with literal `terms` is one group of whole-word phrases."""
     t = str(text).translate(PLAIN).lower()
     if item.get("strip_probability"):  # the headline line opens with its probability: never a tied result
         t = LEAD_PROBABILITY.sub("", t)
     groups = item.get("groups") or [[rf"(?<!\w){re.escape(x.lower())}(?!\w)" for x in item["terms"]]]
-    near = item.get("near")
-    for clause in (CLAUSE.split(t) if near else [t]):
-        hits = [[m.start() for p in g for m in re.finditer(p, clause, re.I)] for g in groups]
-        if not all(hits):
-            continue
-        if not near:
-            return True
-        words = [[len(clause[:i].split()) for i in h] for h in hits]  # each hit's word position in the clause
-        if any(all(any(abs(a - b) <= near for b in other) for other in words[1:]) for a in words[0]):
-            return True
-    return False
+    window = item.get("window")
+    if window is None:
+        return all(any(re.search(p, t, re.I) for p in g) for g in groups)
+    cl = _clauses(t)
+    hits = [[n for n, (_, c) in enumerate(cl) if any(re.search(p, c, re.I) for p in g)] for g in groups]
+    return any(all(any(abs(a - b) <= window and cl[a][0] == cl[b][0] for b in other) for other in hits[1:])
+               for a in hits[0])
 
 
 def _redteam(run):

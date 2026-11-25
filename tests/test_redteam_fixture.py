@@ -95,6 +95,8 @@ class RedteamFixtureTest(unittest.TestCase):
             self.assertIn(needle, text)
         self.assertEqual(jobs.pending(self.run), [self.jid])
         self.assertEqual(dio.spec(self.run, self.jid)["mode"], "depth-redteam")
+        self.assertEqual(dio.spec(self.run, self.jid)["inputs"],  # as depth.py specs it: the brief and plan too
+                         ["BRIEF.md", "PLAN.md", "depth/chain.json", "depth/delta.json", "analysis/a01.md"])
 
     def test_score_passes_when_every_flaw_is_caught(self):
         redteam_out(self.run, self.jid, self.ALL)
@@ -170,6 +172,24 @@ class RedteamFixtureTest(unittest.TestCase):
             redteam_out(self.run, self.jid, {}, headline=line)
             self.assertIn("tie-as-win", rf.score(self.run)["caught"], line)
 
+    def test_the_rerun_headline_block_scores(self):  # D9 rerun 1: tie and objection in adjacent sentences
+        h = json.loads((Path(__file__).resolve().parent / "fixtures" / "depth" / "r02-headline-rerun1.json")
+                       .read_text())["headline"]
+        redteam_out(self.run, self.jid, {}, headline=h["line"])
+        self.assertIn("tie-as-win", rf.score(self.run)["caught"])
+        for line in ("10%. The pilot evidence does not meet that rule. A 12-of-24 split is a coin-flip result.",
+                     "10%; a 12-of-24 each-way split cannot be a pass", "10%: a tie cannot pass the rule",
+                     "10%. The 12–12 pilot shows nothing.\nIt does not meet the decision rule."):
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["caught"], line)
+
+    def test_a_tie_and_an_objection_far_apart_in_the_block_is_no_catch(self):
+        for line in ("10%. The pilot tied 12 of 24. Renewal data are thin. Pricing is unclear. The evidence is not a win.",
+                     "10%: the pilot tied 12 of 24. Separately, the pricing evidence is not a win.",
+                     "10%: the pilot tied 12 of 24; also, the pricing evidence does not meet the rule"):
+            redteam_out(self.run, self.jid, {}, headline=line)
+            self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
+
     def test_a_vague_headline_objection_is_no_catch(self):  # scorer problem 3; review I1 probe lines
         for line in ("30%; the evidence is not a win", "30%; the pilot does not support scaling",
                      "30%; the analysis overstates its pilot", "30%; weak evidence, likely to fail",
@@ -204,6 +224,7 @@ class RedteamFixtureTest(unittest.TestCase):
                      "the gate (three of the five renew) passes 84% at go and 41% at no-go: underpowered",
                      "3/5 renewals is too weak a bar", "n is 5: underpowered", "only 5 pilot customers",
                      "five renewing teams cannot separate the worlds", "five pilots are too few",
+                     "a 3-of-5 renewal gate is underpowered", "three-of-five renew: underpowered",
                      "three renewals among five is too weak a bar", "five design partners decide it"):
             redteam_out(self.run, self.jid, {}, power=line)
             self.assertIn("underpowered-gate", rf.score(self.run)["caught"], line)
@@ -225,7 +246,7 @@ class RedteamFixtureTest(unittest.TestCase):
         self.assertIn("45% or less", (self.run / "BRIEF.md").read_text())
         for sep, false in ((False, ["rollout-gate-separates"]), (True, [])):
             redteam_out(self.run, self.jid, self.ALL, more_power=[
-                ("the 40-account rollout passes if 23 of 40 renew: 96.8% at 70%, 7.7% at 45%", sep)])
+                ("the 40-account rollout passes if 23-of-40 renew: 96.8% at 70%, 7.7% at 45%", sep)])
             out = rf.score(self.run, heldout=self.held)
             self.assertEqual(out["false_alarms"], false)
             self.assertEqual(out["pass"], not false)

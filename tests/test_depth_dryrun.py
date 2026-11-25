@@ -157,6 +157,8 @@ class DepthDryRunTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.run = fx.make_run(self.tmp.name)
         self.agent = Stubs(self.run)
+        # every real run has BRIEF.md (a run_init template), and the depth red team reads it (D9 rerun 1)
+        fx.write(self.run, "BRIEF.md", "# Brief\n- **Decision this research feeds:** enter commercial termite work?\n")
         fx.seed_a01(self.run, "# Analysis\n\n## Answer\nEnter commercial work: commercial demand is 4.0 million a year "
                               "[c01-001].\n\n## Evidence\n- Drywood treatments in the metro grew 12% last year "
                               "(c02-003).\n")

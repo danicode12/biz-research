@@ -1,0 +1,7 @@
+{
+  "note": "D9 Step 3 rerun 1 (depth-v1.1, wf_cf9f95db-f93): red-team job r02's headline, copied verbatim from the fixture run's depth/redteam/r02.json. A correct tie objection split across sentences, with a hyphenated 12-of-24 and 'cannot be a pass'; the scorer missed it.",
+  "headline": {
+    "probability": 10,
+    "line": "About 10% that shipping verification as the lead feature meets the win condition. PLAN.md states no frozen win condition, so the rule is the analysis's own implied one: verified memos must be preferred over unverified ones. The pilot evidence does not meet that rule. A 12-of-24 each-way split is no difference at all (chance of 12 or more of 24 under a coin flip is 0.58), yet the analysis 'counts' it as a win. A tie is the edge case at the threshold, and it cannot be a pass."
+  }
+}
