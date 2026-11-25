@@ -1,12 +1,40 @@
 """Run one baseline scenario (a plan with no flag lines) with the scripts of SKILL_A and SKILL_B and compare every file
-it writes, with timestamps and temp paths masked. Usage: python3 baseline_diff.py <skill folder A> <skill folder B>.
-Exit 1 on a diff."""
+it writes, with timestamps and temp paths masked. Also compare: every role card (agents/*.md) byte for byte; the
+conductor docs line by line (every non-empty line of A's SKILL.md, engine.md and analysis-campaign.md must be in B
+byte for byte, except the lines the depth stage edits, listed in EDITED); and the agent() calls engine/wave.js makes
+for the scenario's launch args (needs node; skipped without it). Usage: python3 baseline_diff.py <skill folder A>
+<skill folder B>. Exit 1 on a diff."""
+import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The baseline lines the depth stage rewrites (Plan A and its final review), by their first words. Any other baseline
+# line that is missing from B is a diff.
+EDITED = {
+    "SKILL.md": ("2. If RUN/log.jsonl has no `approval` line", "- `python3 $S/scripts/run_init.py new \"<slug>\"`"),
+    "references/engine.md": ("Every command is `python3 <S>/scripts/<name>.py ...`", "1. `setup.py awake`:",
+                             "8. `status.py log RUN stage \"engine ready\"", "2. `stoprule.py RUN`.", "3. **Estimates.**",
+                             "2. **Red team:**", "First: if `RUN/log.jsonl` has no `approval` line",
+                             "0. If this session is not in auto mode"),
+    "references/analysis-campaign.md": ("1. `run_init.py carry research/", "3. `status.py log RUN approval"),
+}
+WAVE_HARNESS = r"""
+import { readFileSync } from 'node:fs'
+const [, , path, argsJson] = process.argv
+const src = readFileSync(path, 'utf8').replace('export const meta', 'const meta')
+const calls = []
+const agent = async (prompt, opts) => { calls.push({ prompt, opts }); return 'ok' }
+const parallel = async thunks => Promise.all(thunks.map(t => t().catch(() => null)))
+const body = new (async () => {}).constructor('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', src)
+const result = await body(agent, parallel, null, () => {}, () => {}, JSON.parse(argsJson))
+console.log(JSON.stringify({ result, calls }))
+"""
 
 SCENARIO = r'''
 import json, os, sys
@@ -53,8 +81,43 @@ def snapshot(skill, base):
     files = {"stdout": out.stdout}
     for p in sorted(Path(base, "research").rglob("*")):
         if p.is_file() and ".quote-cache" not in p.name and p.name != ".lock":
-            files[str(p.relative_to(base))] = p.read_text(errors="replace")
+            text = p.read_text(errors="replace")
+            spec = p.with_name(p.name.split(".")[0] + ".json")
+            if p.suffix in (".done", ".failed") and spec.is_file():  # the spec's hash covers its masked timestamp
+                h = hashlib.sha256(spec.read_bytes()).hexdigest()
+                text = text.replace(h, "<hash of the spec>")
+            files[str(p.relative_to(base))] = text
     return {k: MASK.sub("<masked>", v) for k, v in files.items()}
+
+
+def static(a, b):
+    """{name: (A's text, B's text)} for the role cards and the conductor docs (B's text "" when it holds A's lines)."""
+    out = {}
+    for card in sorted({p.name for p in Path(a, "agents").glob("*.md")} | {p.name for p in Path(b, "agents").glob("*.md")}):
+        pa, pb = Path(a, "agents", card), Path(b, "agents", card)
+        out[f"agents/{card}"] = (pa.read_bytes() if pa.exists() else None, pb.read_bytes() if pb.exists() else None)
+    for doc, edited in EDITED.items():
+        have = set(Path(b, doc).read_text().splitlines())
+        gone = [line for line in Path(a, doc).read_text().splitlines()
+                if line.strip() and line not in have and not line.startswith(edited)]
+        out[f"{doc} (baseline lines)"] = ("\n".join(gone), "")
+    return out
+
+
+def wave_calls(skill, launch_args):
+    """The agent() calls the skill's engine/wave.js makes for these jobs, or None without node."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    args = {"run": "/r", "skill": "/s", "wave": 1, "stamp": "t", "typed": ["researcher", "red-teamer"], "jobs": launch_args}
+    with tempfile.TemporaryDirectory() as d:
+        h = Path(d) / "harness.mjs"
+        h.write_text(WAVE_HARNESS)
+        out = subprocess.run([node, str(h), str(Path(skill, "engine", "wave.js")), json.dumps(args)], capture_output=True,
+                             text=True)
+    if out.returncode:
+        sys.exit(out.stderr)
+    return out.stdout
 
 
 def main():
@@ -63,6 +126,12 @@ def main():
         os.makedirs(f"{d}/a")
         os.makedirs(f"{d}/b")
         x, y = snapshot(a, f"{d}/a"), snapshot(b, f"{d}/b")
+    launch = json.loads(x["stdout"].split("\n", 1)[0])  # the scenario's first line: mark-launch's job args (A's)
+    calls = (wave_calls(a, launch), wave_calls(b, launch))
+    if calls[0] is not None:
+        x["engine/wave.js agent() calls"], y["engine/wave.js agent() calls"] = calls
+    for k, (va, vb) in static(a, b).items():
+        x[k], y[k] = va, vb
     diff = sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k))
     for k in diff:
         print(f"DIFF {k}\n--- A\n{x.get(k)}\n--- B\n{y.get(k)}")
