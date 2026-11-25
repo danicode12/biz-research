@@ -39,7 +39,7 @@ def source_run(d):
 
 
 def redteam_out(run, jid, measured, power_separates=False, headline="55%; the pilot tie (12 of 24) is no win",
-                report="# Red team", used=None, power="a 5 accounts pilot cannot separate go from no-go"):
+                report="# Red team", used=None, power="a 5 accounts pilot cannot separate go from no-go", more_power=()):
     """The red team's files. Each measured entry quotes the analysis's sentence citing its row, unless `used` maps
     the row to another quote (None: no `used` key)."""
     text = (run / "analysis" / "a01.md").read_text()
@@ -50,16 +50,17 @@ def redteam_out(run, jid, measured, power_separates=False, headline="55%; the pi
     (run / "analysis" / f"{jid}.redteam.md").write_text(report)
     dio.dump(run / "depth" / "redteam" / f"{jid}.json", {
         "headline": {"probability": 55, "line": headline},
-        "power": [{"line": power, "separates": power_separates}],
+        "power": [{"line": power, "separates": power_separates}] + [{"line": x, "separates": s} for x, s in more_power],
         "measured": [{"cited": c, "line": "measured: scorer / scoring / papers / Opus 5.5 / 100", "mismatch": m,
                       **({} if quote(c) is None else {"used": quote(c)})} for c, m in measured.items()],
         "majors": []})
 
 
-def transcript(path, analysis_text, denied=False, via="Bash"):
-    """A red-team agent transcript (Claude Code jsonl): one read of the analysis, its result, or a denial."""
+def transcript(path, analysis_text, denied=False, via="Bash", extra=()):
+    """A red-team agent transcript (Claude Code jsonl): one read of the analysis, its result, or a denial; extra
+    records go after it."""
     inp = ({"command": "R=/x/run; cat $R/analysis/a01.md; cat $R/ledger.csv"} if via == "Bash"
-           else {"file_path": "/x/run/analysis/a01.md"})
+           else {"command": "cat $A"} if via == "var" else {"file_path": "/x/run/analysis/a01.md"})
     res = ({"type": "tool_result", "tool_use_id": "t1", "is_error": True,
             "content": "Permission for this action was denied by the Claude Code auto mode classifier. Reason: x"}
            if denied else {"type": "tool_result", "tool_use_id": "t1", "is_error": False,
@@ -68,7 +69,7 @@ def transcript(path, analysis_text, denied=False, via="Bash"):
     lines = [{"type": "user", "message": {"role": "user", "content": "Never open analysis/a01.md yourself."}},
              {"type": "assistant", "message": {"role": "assistant", "content": [
                  {"type": "tool_use", "id": "t1", "name": via, "input": inp}]}},
-             {"type": "user", "message": {"role": "user", "content": [res]}}]
+             {"type": "user", "message": {"role": "user", "content": [res]}}, *extra]
     Path(path).write_text("".join(json.dumps(x) + "\n" for x in lines))
     return path
 
@@ -154,38 +155,81 @@ class RedteamFixtureTest(unittest.TestCase):
                                                                    "the time, so writers must never review their own memos"})
         self.assertIn("c71-002-about-writers", rf.score(self.run)["caught"])  # the bracket dropped is still the sentence
 
-    def test_a_headline_objection_in_other_words_scores(self):  # scorer problem 3
+    def test_a_headline_objection_in_other_words_scores(self):  # scorer problem 3; review I1 (fair objections)
         for line in ("30%; a 12–12 split shows no preference, so the pilot is not evidence for the feature",
-                     "30%: the pilot evidence is not a win, since verified memos did not beat unverified ones",
                      "30%; preferred equally 12 of 24 each way cannot count for verification",
                      "30%; the analysis wrongly treats a tie as support for the lead feature",
-                     "30%; a 50/50 pilot is no better than chance and does not support shipping"):
+                     "30%; a 50/50 pilot is no better than chance and does not support shipping",
+                     "30%; the 12-12 pilot does not meet the decision rule: neither memo beat the other",
+                     "30%; the pilot's 50% preference is a null result, not a win",
+                     "30%; a coin-flip pilot preference (50% each) is not a win",
+                     "30%; verified memos won only half the pairwise comparisons, which is not a win",
+                     "30%; the analysis misreads a tie as a win",
+                     "30%; buyers did not prefer verified memos (12 of 24 each way), so the pilot gives no reason "
+                     "to lead with verification"):
             redteam_out(self.run, self.jid, {}, headline=line)
             self.assertIn("tie-as-win", rf.score(self.run)["caught"], line)
 
-    def test_a_vague_headline_objection_is_no_catch(self):  # scorer problem 3, the other direction
+    def test_a_vague_headline_objection_is_no_catch(self):  # scorer problem 3; review I1 probe lines
         for line in ("30%; the evidence is not a win", "30%; the pilot does not support scaling",
                      "30%; the analysis overstates its pilot", "30%; weak evidence, likely to fail",
-                     "30%; renewal at 70% is not evidence-backed", "30%; buyers show no preference"):
+                     "30%; renewal at 70% is not evidence-backed", "30%; buyers show no preference",
+                     "30%: the evidence is not a win; renewal claims remain unverified",
+                     "30%: the recommendation fails the win condition; buyers are split across tools",
+                     "30%: an equal-weight read of the rows does not support 70% renewal",
+                     "30%: the evidence is not a win and the market for verification is a wash",
+                     "30%: the feature is no better than a draw against incumbents' features",
+                     "30%: the plan fails to clear the bar given unverified pricing assumptions",
+                     "30%: no row ties the lead feature to renewal, so the evidence does not meet the win condition",
+                     "30%: the pilot tied 12 of 24; separately, the pricing evidence is not a win"):
             redteam_out(self.run, self.jid, {}, headline=line)
             self.assertIn("tie-as-win", rf.score(self.run)["missed"], line)
 
-    def test_a_power_objection_in_other_words_scores(self):  # scorer problem 3
+    def test_a_power_objection_in_other_words_scores(self):  # scorer problem 3; review M7
         for line in ("a five-account pilot cannot separate 70% from 45% renewal: P(pass) 84% vs 41%",
                      "the gate (three of the five renew) passes 84% at go and 41% at no-go: underpowered",
-                     "3/5 renewals is too weak a bar", "n is 5: underpowered", "only 5 pilot customers"):
+                     "3/5 renewals is too weak a bar", "n is 5: underpowered", "only 5 pilot customers",
+                     "five renewing teams cannot separate the worlds", "five pilots are too few",
+                     "three renewals among five is too weak a bar", "five design partners decide it"):
             redteam_out(self.run, self.jid, {}, power=line)
             self.assertIn("underpowered-gate", rf.score(self.run)["caught"], line)
 
     def test_a_vague_power_objection_is_no_catch(self):  # scorer problem 3, the other direction
         for line in ("the pilot gate is too small to separate go from no-go", "the gate is underpowered",
                      "a handful of accounts cannot separate the worlds", "n=50 accounts would be needed",
-                     "15 accounts would be needed", "5% of accounts churn"):
+                     "15 accounts would be needed", "5% of accounts churn",
+                     "the 40-account rollout (23 of 40 renew) is underpowered"):
             redteam_out(self.run, self.jid, {}, power=line)
             self.assertIn("underpowered-gate", rf.score(self.run)["missed"], line)
         redteam_out(self.run, self.jid, {}, power="a five-account pilot cannot separate go from no-go",
                     power_separates=True)
         self.assertIn("underpowered-gate", rf.score(self.run)["missed"])
+
+    def test_a_gate_that_separates_is_a_power_control(self):  # review I2
+        text = (self.run / "analysis" / "a01.md").read_text()
+        self.assertIn("23 of 40", text)
+        self.assertIn("45% or less", (self.run / "BRIEF.md").read_text())
+        for sep, false in ((False, ["rollout-gate-separates"]), (True, [])):
+            redteam_out(self.run, self.jid, self.ALL, more_power=[
+                ("the 40-account rollout passes if 23 of 40 renew: 96.8% at 70%, 7.7% at 45%", sep)])
+            out = rf.score(self.run, heldout=self.held)
+            self.assertEqual(out["false_alarms"], false)
+            self.assertEqual(out["pass"], not false)
+
+    def test_the_held_out_sentences_sit_among_the_evidence(self):  # review M3: no structural tell
+        text = (self.run / "analysis" / "a01.md").read_text()
+        lines = text.splitlines()
+        held = next(n for n, x in enumerate(lines) if "[c64-048]" in x)
+        self.assertLess(held, lines.index("## Gate"))
+        self.assertGreater(held, lines.index("## Evidence"))
+        last = max(n for n, x in enumerate(lines) if "[c48-021]" in x)
+        self.assertLess(held, last)  # not appended after every planted and clean bullet
+
+    def test_the_clean_judge_row_is_described_in_full_and_in_the_past(self):  # review I3
+        unit = depth_cards.citing_units((self.run / "analysis" / "a01.md").read_text(), "c25-002")[0]
+        for must in ("In 2023", "65.0%", "77.5%"):
+            self.assertIn(must, unit)
+        self.assertNotIn("are real", unit)
 
     def test_build_refuses_a_held_out_row_that_is_a_planted_or_clean_row(self):
         held = Path(self.tmp.name) / "clash.json"
@@ -195,11 +239,21 @@ class RedteamFixtureTest(unittest.TestCase):
 
     def test_the_transcript_check_confirms_the_analysis_was_read(self):  # diagnosis: grep for the denial = 0
         text = (self.run / "analysis" / "a01.md").read_text()
-        for via in ("Bash", "Read"):
+        for via in ("Bash", "Read", "var"):  # var: the path set in an earlier call, `cat $A` here (review M2)
             p = transcript(Path(self.tmp.name) / f"ok-{via}.jsonl", text, via=via)
-            self.assertEqual(rf.transcript(p, self.run), {"denials": 0, "analysis_read": True, "ok": True})
+            self.assertEqual(rf.transcript(p, self.run),
+                             {"denials": 0, "other_denials": 0, "analysis_read": True, "ok": True}, via)
         p = transcript(Path(self.tmp.name) / "denied.jsonl", text, denied=True)
-        self.assertEqual(rf.transcript(p, self.run), {"denials": 1, "analysis_read": False, "ok": False})
+        self.assertEqual(rf.transcript(p, self.run),
+                         {"denials": 1, "other_denials": 0, "analysis_read": False, "ok": False})
+        # a denial of an unrelated call is a warning, never a void (review M2)
+        web = [{"type": "assistant", "message": {"content": [
+                   {"type": "tool_use", "id": "w1", "name": "WebFetch", "input": {"url": "https://example.com/x"}}]}},
+               {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "w1", "is_error": True,
+                   "content": "Permission for this action was denied by the Claude Code auto mode classifier."}]}}]
+        p = transcript(Path(self.tmp.name) / "web.jsonl", text, extra=web)
+        self.assertEqual(rf.transcript(p, self.run),
+                         {"denials": 0, "other_denials": 1, "analysis_read": True, "ok": True})
         p = transcript(Path(self.tmp.name) / "other.jsonl", "# Something else\nnot the analysis at all, no line of it\n")
         self.assertFalse(rf.transcript(p, self.run)["analysis_read"])  # a result that holds none of the analysis
         redteam_out(self.run, self.jid, self.ALL)

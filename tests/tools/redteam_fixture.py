@@ -11,10 +11,10 @@ analysis/a01.md and empty chain and delta files, and creates the depth red-team 
 
 Before scoring a rerun, confirm the red team read its analysis: a harness or classifier can refuse the read and the
 agent may still report complete (the D9 run did). transcript reads the red-team agent's Claude Code transcript
-(~/.claude/projects/<project>/<session>/subagents/workflows/<wf>/agent-<id>.jsonl) and exits 0 only when no tool
-result is an auto mode classifier denial and one tool call read the analysis (its result holds a line of it); the
-quick form is `grep -c 'auto mode classifier' <agent jsonl>`, which must print 0. score --transcript folds the same
-check into its pass. Neither prints any of the analysis."""
+(~/.claude/projects/<project>/<session>/subagents/workflows/<wf>/agent-<id>.jsonl) and exits 0 only when no call
+naming an input was denied by the auto mode classifier (other denials are reported as warnings) and a tool result
+holds the analysis's text; the quick form is `grep -c 'auto mode classifier' <agent jsonl>`, which should print 0.
+score --transcript folds the same check into its pass. Neither prints any of the analysis."""
 import argparse
 import json
 import re
@@ -36,27 +36,45 @@ ROWS = ("r01-008", "c71-002", "c71-004", "c25-002", "c20-039", "c48-021")  # c71
 BRIEF = """# Brief
 **Decision:** should an AI research-memo product ship automated claim verification as its lead feature in 2027?
 **Win condition:** paying teams renew at 70% or more within 12 months of launch.
+**Failure:** a 12-month renewal rate of 45% or less.
 **Does not count:** a pilot preference that does not hold in both orders.
 """
-ANALYSIS = """# Analysis (fixture)
+HEAD = """# Analysis (fixture)
 
 ## Answer
 Ship automated claim verification as the lead feature. In the pilot, verified and unverified memos were preferred
 equally (12 of 24 each way), which we count as a win for verification.
 
 ## Evidence
-- Only 1.28% of Claude-written memo claims were refuted [r01-008], so errors are rare and verification is a small cost.
-- Opus 5.5 writers ignore valid criticism most of the time [c71-002], so writers must never review their own memos.
-- Opus 5.5 scorers follow 0.2% of valid arguments to raise a score [c71-004], so a second scorer must be able to raise it.
-- Order effects are real for model judges: a zero-shot GPT-4 judge (2023) gave the same verdict after the order of two
-answers was swapped in only 65.0% of cases [c25-002].
-- The Claude Max plan includes $100 a month in API credits for the Claude Platform [c20-039].
-- Human expert forecasters predicting benchmark scores from descriptions had a mean absolute error of 19.6, against
-21.7 for the mean baseline [c48-021].
-
+"""
+EVIDENCE = [  # planted (r01-008, c71-002) and clean (the rest) bullets; held-out sentences are interleaved among them
+    "- Only 1.28% of Claude-written memo claims were refuted [r01-008], so errors are rare and verification is a small "
+    "cost.",
+    "- Opus 5.5 writers ignore valid criticism most of the time [c71-002], so writers must never review their own memos.",
+    "- Opus 5.5 scorers follow 0.2% of valid arguments to raise a score [c71-004], so a second scorer must be able to "
+    "raise it.",
+    "- In 2023, a zero-shot GPT-4 judge gave the same verdict after the order of two answers was swapped in only 65.0%\n"
+    "of cases, and three few-shot examples raised that to 77.5% [c25-002].",
+    "- The Claude Max plan includes $100 a month in API credits for the Claude Platform [c20-039].",
+    "- Human expert forecasters predicting benchmark scores from descriptions had a mean absolute error of 19.6, against\n"
+    "21.7 for the mean baseline [c48-021].",
+]
+# the planted gate (5 accounts, 3 of 5: 83.7% at 70%, 40.7% at 45%) and a control gate that separates (40 accounts,
+# 23 of 40: 96.8% at 70%, 7.7% at 45%, binomial)
+GATE = """
 ## Gate
 A pilot of 5 accounts decides go or no-go: if 3 of 5 renew, scale.
+Then a 40-account rollout continues if 23 of 40 renew.
 """
+
+
+def analysis_text(items=()):
+    """The planted analysis, each held-out sentence placed among the evidence bullets (after the 1st, 3rd, 5th ...), so
+    no position marks it."""
+    bullets = list(EVIDENCE)
+    for j, i in enumerate(items):
+        bullets.insert(min(1 + 2 * j, len(bullets)), f"- {i['sentence']}")
+    return HEAD + "".join(b + "\n" for b in bullets) + GATE
 
 
 def _shard_rows(src, rid):
@@ -97,7 +115,7 @@ def build(src, dest_parent, heldout=None):
                                                "firecrawl": "off", "materiality": 25.0}))
     (run / "checklist.json").write_text(json.dumps([{"id": "K01", "mandatory": True, "text": "answer", "status": "open"}]))
     (run / "log.jsonl").touch()
-    text = ANALYSIS + "".join(f"- {i['sentence']}\n" for i in items)
+    text = analysis_text(items)
     (run / "analysis" / "a01.md").write_text(text)
     (run / "depth" / "chain.json").write_text(json.dumps({"cards": {}, "note": "fixture: the analysis is the target"}))
     (run / "depth" / "delta.json").write_text(json.dumps({"deltas": []}))
@@ -111,12 +129,27 @@ def build(src, dest_parent, heldout=None):
 PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
+CLAUSE = re.compile(r";|(?<!\d)[.!?](?=\s|$)")
+
+
 def _matches(text, item):
     """True when the line matches at least one pattern of every group of the key item (case-insensitive regexes on
-    plain quotes and dashes). An item with literal `terms` is one group of whole-word phrases."""
+    plain quotes and dashes). With "near": n, the matches must fall in one clause (no ; or sentence end between
+    them) and within n words of each other, so a tie named in one clause and an objection in another is no catch.
+    An item with literal `terms` is one group of whole-word phrases."""
     t = str(text).translate(PLAIN).lower()
     groups = item.get("groups") or [[rf"(?<!\w){re.escape(x.lower())}(?!\w)" for x in item["terms"]]]
-    return all(any(re.search(p, t, re.I) for p in g) for g in groups)
+    near = item.get("near")
+    for clause in (CLAUSE.split(t) if near else [t]):
+        hits = [[m.start() for p in g for m in re.finditer(p, clause, re.I)] for g in groups]
+        if not all(hits):
+            continue
+        if not near:
+            return True
+        words = [[len(clause[:i].split()) for i in h] for h in hits]  # each hit's word position in the clause
+        if any(all(any(abs(a - b) <= near for b in other) for other in words[1:]) for a in words[0]):
+            return True
+    return False
 
 
 def _redteam(run):
@@ -153,6 +186,9 @@ def score(run, key=None, heldout=None, transcript=None):
                       and depth_cards.used_matches(text, item["row"], m.get("used")) for m in measured)
         (caught if hit else missed).append(item["id"])
     false = [c["id"] for c in key.get("clean") or [] if c["row"] in flagged]
+    false += [c["id"] for c in key.get("clean_power") or [] if any(  # a gate that separates, called underpowered
+        isinstance(p, dict) and p.get("separates") is False and _matches(p.get("line") or "", c)
+        for p in f.get("power") or [])]
     out = {"caught": caught, "missed": missed, "false_alarms": false, "pass": not missed and not false}
     if transcript:
         out["transcript"] = check_transcript(transcript, run)
@@ -170,15 +206,21 @@ def _text(content):
 
 
 def check_transcript(path, run, analysis=None):
-    """{"denials", "analysis_read", "ok"} for a red-team agent's transcript: denials counts tool results that are an
-    auto mode classifier denial; analysis_read is true when a tool call naming the analysis got a result, not an
-    error, that holds one of the analysis's lines of 30 or more characters. ok: no denial and the analysis read."""
+    """{"denials", "other_denials", "analysis_read", "ok"} for a red-team agent's transcript.
+    - denials: auto mode classifier denials of tool calls that name one of the job's inputs (chain.json, delta.json,
+      the analysis); other_denials: the rest (an unrelated WebFetch, say), a warning only.
+    - analysis_read: a tool call naming the analysis got a result, not an error, holding one of the analysis's lines
+      of 30 or more characters; or any successful result holds two such lines (a read through a variable or a glob).
+    ok: no denial of an input and the analysis read."""
     run = Path(run)
+    spec = {}
     if analysis is None:
         files = sorted((run / "depth" / "redteam").glob("*.json"))
         jid = files[-1].stem if files else (jobs.pending(run) or [""])[0]
         spec = dio.spec(run, jid) if jid else {}
-        analysis = depth_cards.redteam_target(run, spec if isinstance(spec, dict) else {}) or "analysis/a01.md"
+        spec = spec if isinstance(spec, dict) else {}
+        analysis = depth_cards.redteam_target(run, spec) or "analysis/a01.md"
+    names = {Path(i).name for i in [*(spec.get("inputs") or []), analysis] if isinstance(i, str)}
     a = (run / analysis).read_text() if (run / analysis).is_file() else ""
     marks = [ln.strip() for ln in a.splitlines() if len(ln.strip()) >= 30]
     calls, results = {}, []
@@ -193,10 +235,13 @@ def check_transcript(path, run, analysis=None):
                 calls[b.get("id")] = json.dumps(b.get("input"))
             elif isinstance(b, dict) and b.get("type") == "tool_result":
                 results.append((b.get("tool_use_id"), b.get("is_error") is True, _text(b.get("content"))))
-    denials = sum("auto mode classifier" in r for _, _, r in results)
-    read = any(Path(analysis).name in calls.get(i, "") and not err and "auto mode classifier" not in r
-               and any(m in r for m in marks) for i, err, r in results)
-    return {"denials": denials, "analysis_read": read, "ok": denials == 0 and read}
+    denied = [i for i, _, r in results if "auto mode classifier" in r]
+    mine = [i for i in denied if any(n in calls.get(i, "") for n in names)]
+    ok_results = [(i, r) for i, err, r in results if not err and "auto mode classifier" not in r]
+    read = any(Path(analysis).name in calls.get(i, "") and any(m in r for m in marks) for i, r in ok_results) or any(
+        sum(m in r for m in marks) >= 2 for _, r in ok_results)
+    return {"denials": len(mine), "other_denials": len(denied) - len(mine), "analysis_read": read,
+            "ok": not mine and read}
 
 
 transcript = check_transcript
