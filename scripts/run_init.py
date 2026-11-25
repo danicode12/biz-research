@@ -8,7 +8,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from common import DEFAULT_WAVE_CAP, MARKER, SKILL_DIR, clean_captures, log_event, research_root, run_dir
+from common import (DEFAULT_WAVE_CAP, MARKER, MODEL_IDS, ROLE_BY_TYPE, SKILL_DIR, clean_captures, log_event, model_id,
+                    research_root, run_dir)
 
 SUBDIRS = ["jobs", "evidence", "sources", "searchlog", "verification", "analysis", "drafts", "deliverables"]
 TEMPLATES = ["BRIEF.md", "PLAN.md"]
@@ -18,6 +19,14 @@ WAVE_CAP = re.compile(r"\bwave cap[\s:—–-]*(\d+)", re.I)
 USAGE = re.compile(r"\busage per job\s*(\d+(?:\.\d+)?)\s*%", re.I)
 CARRY = re.compile(r"\*\*Carry:\*\*\s*([A-Za-z0-9._-]+)")
 GAP_CAP = re.compile(r"\bgap cap[\s:—–-]*(\d+)", re.I)
+# depth-stage plan flags (blueprint §0): one line each; plan.json gets a key only when its line is there
+DEPTH = re.compile(r"\*\*Depth:\*\*[ \t]*(v1|off)\b", re.I)
+MODELS = re.compile(r"\*\*Models:\*\*[ \t]*([^\n]+)", re.I)
+FIRECRAWL = re.compile(r"\*\*Firecrawl:\*\*[ \t]*(on|off)\b", re.I)  # never the "**Firecrawl credit budget:**" line
+QTYPES = re.compile(r"\*\*Question types:\*\*[ \t]*([^\n]+)", re.I)
+WEEKLY = re.compile(r"\*\*Weekly windows:\*\*[ \t]*(\d+)", re.I)
+MATERIALITY = re.compile(r"\*\*Materiality:\*\*[ \t]*(\d+(?:\.\d+)?)[ \t]*%", re.I)
+QUESTION_TYPES = ("decision", "market", "growth", "discovery", "demand", "fundraising", "regulation", "ai-ml")
 
 
 def new_run(slug, root="research", day=None):
@@ -94,9 +103,61 @@ def parse_plan(plan_text):
     t, c, u = TIER.search(plan_text), WAVE_CAP.search(plan_text), USAGE.search(plan_text)
     k, g = CARRY.search(plan_text), GAP_CAP.search(plan_text)
     tier = t.group(1).lower() if t else "quick"
-    return {"tier": tier, "wave_cap": (int(c.group(1)) if c else 0) or DEFAULT_WAVE_CAP.get(tier),
-            "usage_per_job": float(u.group(1)) if u else None,
-            "carry": k.group(1) if k else None, "gap_cap": int(g.group(1)) if g else 40}
+    out = {"tier": tier, "wave_cap": (int(c.group(1)) if c else 0) or DEFAULT_WAVE_CAP.get(tier),
+           "usage_per_job": float(u.group(1)) if u else None,
+           "carry": k.group(1) if k else None, "gap_cap": int(g.group(1)) if g else 40}
+    return {**out, **parse_flags(plan_text)}
+
+
+def parse_models(text):
+    """'claude-opus-5-5; verifier=claude-sonnet-5-5; fable-session' -> {"default", "roles", "fable_session"}.
+    Entries are split on ';', ',' or '·'. A bare model (alias or exact ID) is the default; role=model overrides one
+    role (an engine/wave.js role name); `fable-session` lets a Fable session conduct a depth run."""
+    out = {"default": None, "roles": {}, "fable_session": False}
+    roles = set(ROLE_BY_TYPE.values())
+    for part in (p.strip() for p in re.split(r"[;,·]", text)):
+        if not part:
+            continue
+        if part.lower() == "fable-session":
+            out["fable_session"] = True
+            continue
+        role, _, name = part.rpartition("=")
+        mid = model_id(name)
+        if mid is None:
+            raise ValueError(f"Models line: {name.strip()!r} is not a model: use one of {', '.join(MODEL_IDS.values())}")
+        if not role:
+            out["default"] = mid
+        elif role.strip().lower() in roles:
+            out["roles"][role.strip().lower()] = mid
+        else:
+            raise ValueError(f"Models line: {role.strip()!r} is not a role: one of {', '.join(sorted(roles))}")
+    if out["default"] is None:
+        raise ValueError("Models line: name a default model first, e.g. **Models:** claude-opus-5-5")
+    return out
+
+
+def parse_flags(plan_text):
+    """The six depth-stage flag lines (Depth, Models, Firecrawl, Question types, Weekly windows, Materiality), each
+    only when PLAN.md has it, so a plan without them parses to exactly the baseline keys. A bad value raises
+    ValueError: a flag the owner approved is never dropped silently."""
+    f = {}
+    if m := DEPTH.search(plan_text):
+        f["depth"] = m.group(1).lower()
+    if m := MODELS.search(plan_text):
+        f["models"] = parse_models(m.group(1))
+    if m := FIRECRAWL.search(plan_text):
+        f["firecrawl"] = m.group(1).lower()
+    if m := QTYPES.search(plan_text):
+        types = [t.strip().lower() for t in re.split(r"[,;·]", m.group(1)) if t.strip()]
+        bad = [t for t in types if t not in QUESTION_TYPES]
+        if bad or not types:
+            raise ValueError(f"Question types line: {', '.join(bad) or 'empty'}: use {', '.join(QUESTION_TYPES)}")
+        f["question_types"] = types
+    if m := WEEKLY.search(plan_text):
+        f["weekly_windows"] = int(m.group(1))
+    if m := MATERIALITY.search(plan_text):
+        f["materiality"] = float(m.group(1))
+    return f
 
 
 def write_checklist(run):
@@ -105,8 +166,12 @@ def write_checklist(run):
     items = parse_checklist(text)
     if not items:
         sys.exit("PLAN.md has no checklist items like '- [ ] K01 [M] text'")
+    try:
+        plan = parse_plan(text)
+    except ValueError as e:  # checked before anything is written, so a bad flag line never leaves half a plan
+        sys.exit(f"PLAN.md: {e}")
     (run / "checklist.json").write_text(json.dumps(items, indent=2, ensure_ascii=False))
-    (run / "plan.json").write_text(json.dumps(parse_plan(text), indent=2))
+    (run / "plan.json").write_text(json.dumps(plan, indent=2))
     return items
 
 

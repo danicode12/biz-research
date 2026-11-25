@@ -206,6 +206,11 @@ def is_deliverable(c):
     return c.get("kind") == "deliverable" or (c.get("item") or c.get("id")) in DELIVERABLE_ITEMS
 
 PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0, "carry": None, "gap_cap": 40}
+# The depth-stage plan flags (blueprint §0). plan.json has a key only when PLAN.md has its line (run_init.parse_flags),
+# so a baseline plan.json and plan_params() are unchanged; flags() reads them over these defaults.
+FLAG_DEFAULTS = {"depth": None, "models": None, "firecrawl": "on", "question_types": None, "weekly_windows": 6,
+                 "materiality": 25.0}
+FLAG_KEYS = tuple(FLAG_DEFAULTS)
 DEFAULT_WAVE_CAP = {"deep": 8, "campaign": 30}  # gap-finder rounds when PLAN.md sets none, so every engine run ends
 
 
@@ -219,3 +224,57 @@ def plan_params(run):
     p = p if isinstance(p, dict) else {}
     out = {k: p[k] if p.get(k) is not None else v for k, v in PLAN_DEFAULTS.items()}
     return {**out, "wave_cap": out["wave_cap"] or DEFAULT_WAVE_CAP.get(out["tier"])}
+
+
+def plan_flags(run):
+    """The depth-stage flags PLAN.md set (the FLAG_KEYS present in RUN/plan.json), else {}: the baseline has none."""
+    try:
+        p = json.loads((run_dir(run) / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: p[k] for k in FLAG_KEYS if isinstance(p, dict) and p.get(k) is not None}
+
+
+def flags(run):
+    """The depth-stage flags over FLAG_DEFAULTS: what every flag consumer reads."""
+    return {**FLAG_DEFAULTS, **plan_flags(run)}
+
+
+# Exact model IDs (blueprint §6). An alias in a spec or on the Models line resolves to its ID.
+MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
+             "fable": "claude-fable-5-2"}
+DEFAULT_MODEL_MAP = {"default": MODEL_IDS["opus"], "roles": {}, "fable_session": False}  # depth v1 with no Models line
+ROLE_BY_TYPE = {"collect": "researcher", "verify": "verifier", "write": "writer", "grade": "grader",
+                "gapfind": "gap-finder", "estimate": "estimator", "analyze": "analyst", "redteam": "red-teamer",
+                "pilotreview": "pilot-reviewer", "tag": "tagger", "leaf": "leaf-analyst", "check": "card-checker",
+                "reduce": "reducer", "synth": "synthesizer", "integrate": "integrator", "strategist": "strategist",
+                "judge": "judge", "reader": "reader"}  # engine/wave.js ROLES, by job type
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # the Workflow agent() effort option (P7); none: the session's
+
+
+def model_id(name):
+    """An exact model ID for an alias or an ID; None for anything else."""
+    if not isinstance(name, str):
+        return None
+    name = name.strip().lower()
+    return MODEL_IDS.get(name) or (name if name in MODEL_IDS.values() else None)
+
+
+def model_map(params):
+    """The run's model map from flags(): the Models line, else DEFAULT_MODEL_MAP under depth v1, else None
+    (the baseline: no job is stamped and no model is resolved)."""
+    if isinstance(params.get("models"), dict):
+        return params["models"]
+    return DEFAULT_MODEL_MAP if params.get("depth") == "v1" else None
+
+
+def resolve_model(params, role, requested=None):
+    """The model a job runs on. With no model map: `requested` unchanged (the baseline). With one: an alias or ID in
+    `requested` resolves to its exact ID (an explicit model wins); otherwise the map's model for `role`, else its
+    default. A string that is no known model is returned as it is."""
+    m = model_map(params)
+    if m is None:
+        return requested
+    if isinstance(requested, str) and requested.strip():
+        return model_id(requested) or requested
+    return (m.get("roles") or {}).get(role) or m.get("default")
