@@ -12,6 +12,7 @@ import ledger_add
 from common import (EFFORTS, SKILL_DIR, active_path, append_jsonl, flags, log_event, log_since_carry, model_map, now_iso,
                     parse_iso, plan_flags, prior_ids, prior_jobs, read_jsonl, resolve_model, run_dir, run_mutex)
 from jobs import summary as job_summary
+import resolve
 from resolve import load_ledger
 from usage import cut_by_limit, read_usage, usage_file
 
@@ -255,6 +256,9 @@ def mark_launch(run, typed=()):
         n = max((w.get("wave", 0) for w in ws), default=0) + 1
         stamp = now_iso()
         specs = {j: json.loads((run / "jobs" / f"{j}.json").read_text(encoding="utf-8")) for j in ids}
+        for j in ids:  # the run statistics a writer can cite, as of its launch (a write job may wait for verify waves)
+            if specs[j].get("type") == "write":
+                resolve.snapshot_stats(run, j)
         # only a model name reaches the workflow: an analyze job's "xlsx" flag or any non-string never does
         args = [{"id": j, **{k: specs[j][k] for k in ("role", "model") if isinstance(specs[j].get(k), str) and specs[j][k]}}
                 for j in ids]

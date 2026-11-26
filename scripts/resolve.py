@@ -222,7 +222,7 @@ def owner_facts(run):
 
 def stats_snapshot(run, jid):
     """RUN/verification/stats-at-write-<jid>.json: the run statistics as a write job found them (jobs.new_job writes
-    it when the job is created)."""
+    it when the job is created, and status.mark_launch again when the writer launches)."""
     return run_dir(run) / "verification" / f"stats-at-write-{jid}.json"
 
 

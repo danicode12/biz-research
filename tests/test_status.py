@@ -356,6 +356,24 @@ class WaveRecordTest(unittest.TestCase):
             (None, ["(https://x and y)"])])
         self.assertEqual([ledger_add.problems(g, self.run) for g in gaps], [[], [], []])
 
+    def test_the_writers_launch_refreshes_its_stats_snapshot(self):
+        # release review M1: a write job created while verify jobs were pending kept counts from before their verdicts
+        ms = self.run / "verification" / "merge-summary.json"
+        ms.write_text(json.dumps({"rows": 10, "verification": {"contradicted": 0}}))
+        w = jobs.new_job(self.run, "write", {"deliverable": "deliverables/memo.md"})
+        snap = self.run / "verification" / f"stats-at-write-{w}.json"
+        self.assertEqual(json.loads(snap.read_text())["verified_contradicted"], 0)
+        ms.write_text(json.dumps({"rows": 10, "verification": {"contradicted": 3}}))  # verdicts before the launch
+        c = jobs.new_job(self.run, "collect", {"question": "q"})
+        fit(self.run, [c])
+        status.mark_launch(self.run)  # another job's launch leaves the snapshot alone
+        self.assertEqual(json.loads(snap.read_text())["verified_contradicted"], 0)
+        agent_done(self.run, c)
+        status.mark_done(self.run)
+        fit(self.run, [w])
+        status.mark_launch(self.run)
+        self.assertEqual(json.loads(snap.read_text())["verified_contradicted"], 3)  # what the writer now sees
+
     def test_agent_written_retry_after_is_bounded(self):
         now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
         ids = [jobs.new_job(self.run, "collect", {"question": "q"}) for _ in range(2)]
