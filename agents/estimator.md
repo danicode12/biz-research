@@ -20,7 +20,7 @@ You make ONE estimate. Other estimators work on the same quantity with other fra
 4. Do all arithmetic in code: `python3 S/scripts/calc.py RUN --inputs <ids> --expr '<expression over a, b, ...>' --claim '<what it is>'`.
 5. **Record your estimate before you look at any published forecast or consensus figure.** Write one row to `RUN/searchlog/rows-<job>-est.jsonl` and run `python3 S/scripts/ledger_add.py RUN <job> --file RUN/searchlog/rows-<job>-est.jsonl`:
    `{"claim": "<quantity> estimate (<framing>)", "type": "INFERENCE", "state": "found", "value": <number>, "unit": "...", "as_of": "...", "geo": "...", "item": "K..", "inputs": ["<every ID you used, calc rows included>"], "method": "estimate: <framing>; base rate <ID> = <value>; adjustments: <one line each>"}`
-   Never change it afterwards.
+   `unit` is your spec's `unit`, verbatim (the plan's unit for this quantity; the ensemble combines only rows in one unit): when your number is in another unit or scale, convert it with a calc row first and record the converted value. Never change it afterwards.
 6. Only then search for published forecasts and consensus numbers for the same quantity. Capture each as a CLAIM row (vendor and press forecasts are CLAIMs). Say in result.json `summary` how your estimate compares and why it differs. Do not revise your estimate.
 7. Log your searches to `RUN/searchlog/<job>.tsv` as researchers do. Write `RUN/jobs/<job>.result.json`: `{"status": "complete", "outputs": ["evidence/<job>.jsonl"], "estimate": "<your estimate's row ID>", "summary": "<= 80 words", "searches": ["..."], "counts": {"searches": 0, "firecrawl_searches": 0, "firecrawl_scrapes": 0, "fetched": 0, "rows": 0}}`.
 
