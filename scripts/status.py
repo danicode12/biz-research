@@ -307,10 +307,21 @@ def _wrote_since(path, t):
     return path.exists() and path.stat().st_size > 0 and path.stat().st_mtime >= t
 
 
+def throttled_url(what):
+    """The url a throttled lookup names: `what` itself when, stripped, it is one token ledger_add accepts as a url;
+    else its first whitespace-separated token when that one is (a URL plus prose); else None (a query)."""
+    tokens = what.split()
+    for tok in ([what.strip()] if len(tokens) == 1 else tokens[:1]):
+        if ledger_add.URL_RE.fullmatch(tok):
+            return tok
+    return None
+
+
 def throttled_again(run, jid, thr):
     """A retry job's lookups that were throttled again are not retried again: each becomes a blocked gap row in its
-    evidence (once), and the log says so. A URL lookup's row carries the url (the blocked-row contract); a query's
-    row carries it as searches."""
+    evidence (once: a re-run writes no duplicate), and the log says so. Every row is type UNKNOWN, which ledger_add
+    validates on its searches (the full `what`); a row whose `what` names a url (throttled_url) also carries it.
+    Returns the lookups it wrote rows for."""
     have = {r.get("claim") for r in read_jsonl(run / "evidence" / f"{jid}.jsonl") if isinstance(r, dict)}
     served = ledger_add.job_items(run, jid)  # a blocked row of a job that serves items needs one of them
     new = []
@@ -319,14 +330,15 @@ def throttled_again(run, jid, thr):
         if claim in have:
             continue
         what = str(t["what"])
+        url = throttled_url(what)
         ledger_add.add(run, jid, {"claim": claim, "type": "UNKNOWN", "state": "blocked", "searches": [what],
                                   "routes": [f"{t.get('tool') or 'tool'} throttled twice: not retried again"],
-                                  **({"item": served[0]} if served else {}),
-                                  **({"url": what} if what.startswith(("http://", "https://")) else {})})
+                                  **({"item": served[0]} if served else {}), **({"url": url} if url else {})})
         have.add(claim)
         new.append(what)
     if new:
         log(run, "throttled", f"{jid}: lookups throttled again, not retried again (gap rows): {'; '.join(new)}")
+    return new
 
 
 def requeue_throttled(run, ids, now=None):

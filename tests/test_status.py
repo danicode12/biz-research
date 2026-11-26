@@ -331,6 +331,31 @@ class WaveRecordTest(unittest.TestCase):
         gaps = [g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"]
         self.assertEqual([g.get("item") for g in gaps], ["K03"])
 
+    def test_a_throttled_url_plus_prose_never_crashes_mark_done(self):
+        # Run 2026-11-25 (trial q4): `what` was a URL plus prose, passed whole as url; ledger_add refused it and
+        # mark-done aborted mid-wave
+        now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+        incident = ("https://api.bls.gov/publicAPI/v2/timeseries/data/OEUN000000000000043405101 and ...04 "
+                    "(OEWS CSR employment, mean annual wage)")
+        thr = [{"what": incident, "tool": "fetch"}, {"what": "  https://example.gov/a  ", "tool": "fetch"},
+               {"what": "(https://x and y)", "tool": "fetch"}]
+        c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K03"]})
+        fit(self.run, [c])
+        status.mark_launch(self.run)
+        agent_done(self.run, c, throttled=thr)
+        r = status.mark_done(self.run, now=now)["retries"][0]
+        fit(self.run, [r])
+        status.mark_launch(self.run)
+        agent_done(self.run, r, throttled=thr)  # throttled again
+        status.mark_done(self.run, now=now)
+        self.assertEqual(status.throttled_again(self.run, r, thr), [])  # a re-run writes no duplicate
+        gaps = [g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"]
+        self.assertEqual([(g.get("url"), g["searches"]) for g in gaps], [
+            ("https://api.bls.gov/publicAPI/v2/timeseries/data/OEUN000000000000043405101", [incident]),
+            ("https://example.gov/a", ["  https://example.gov/a  "]),
+            (None, ["(https://x and y)"])])
+        self.assertEqual([ledger_add.problems(g, self.run) for g in gaps], [[], [], []])
+
     def test_agent_written_retry_after_is_bounded(self):
         now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
         ids = [jobs.new_job(self.run, "collect", {"question": "q"}) for _ in range(2)]
