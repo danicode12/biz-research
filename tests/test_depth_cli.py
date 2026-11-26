@@ -165,6 +165,23 @@ class SpecsTest(unittest.TestCase):
             fx.write(self.run, "BRIEF.md", "# Brief\n- **Decision this research feeds:** enter commercial work?\n")
             self.assertEqual(depth.ready(self.run, "predict"), "")
 
+    def test_an_empty_frozen_question_section_is_an_error_not_a_silent_brief(self):
+        # Run 2026-11-25: the frozen-question block kept its own `## ` heading, so the section was empty and the predict
+        # samples were silently asked BRIEF.md instead
+        fx.write(self.run, "BRIEF.md", "# Brief\n- **Decision this research feeds:** enter commercial work?\n")
+        fx.write(self.run, "PLAN.md", "# Plan\n## Frozen question\n## Decision (frozen 2026-11-25)\n- Enter in 2027?\n")
+        with self.assertRaisesRegex(ValueError, "Frozen question section is empty"):
+            depth.decision_question(self.run)
+        cons, (th, *_) = fx.seed_cards(self.run, ("else", "defer", "anomaly"))
+        fx.seed_rank(self.run, [[], []])
+        fx.seed_chain(self.run, cons, th)
+        with mock.patch.object(depth, "settled", return_value=True), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            depth.main(["specs", str(self.run), "predict", "--out", str(self.run / "specs.jsonl")])
+        self.assertIn("Frozen question section is empty", str(cm.exception.code))  # the CLI reports it, exit 1
+        fx.write(self.run, "PLAN.md", "# Plan\n## Key questions\n1. x\n")  # no section at all: BRIEF.md, as before
+        self.assertIn("enter commercial work?", depth.decision_question(self.run))
+
     def test_a_failed_predict_sample_is_sent_back_once(self):  # review M6: one failure would zero (d) for all
         cons, (th,) = fx.seed_cards(self.run)
         fx.seed_chain(self.run, cons, th)

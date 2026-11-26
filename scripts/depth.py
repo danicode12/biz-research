@@ -235,14 +235,19 @@ def s_redteam(run, keys):
 
 
 def decision_question(run):
-    """What the predict samples are asked: PLAN.md's Frozen question section, else BRIEF.md (both written before any
-    delta). '' when neither has text."""
+    """What the predict samples are asked: PLAN.md's Frozen question section, else (no such section) BRIEF.md (both
+    written before any delta). '' when neither has text. A Frozen question heading with an empty section (a block
+    pasted under it that keeps its own `## ` heading) raises ValueError: never a silent fall back to the brief."""
     def read(name):
         try:
             return (run_dir(run) / name).read_text(encoding="utf-8")
         except OSError:
             return ""
-    return (dio.section(read("PLAN.md"), "frozen question") or "").strip() or read("BRIEF.md").strip()
+    frozen = dio.section(read("PLAN.md"), "frozen question")
+    if frozen is not None and not frozen.strip():
+        raise ValueError("PLAN.md's Frozen question section is empty (a block under it that keeps its own `## ` "
+                         "heading ends the section): put the question's lines directly under `## Frozen question`")
+    return (frozen or "").strip() or read("BRIEF.md").strip()
 
 
 def s_predict(run, keys):
