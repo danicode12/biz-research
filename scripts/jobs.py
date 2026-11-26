@@ -730,6 +730,20 @@ def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
     return made
 
 
+def nothing_to_verify(run, ids, adjudicate=False):
+    """What verify-batches prints when it made no job, so the step leaves a trace."""
+    if adjudicate:
+        return "0 new adjudicator jobs: no refuted load-bearing row awaits one"
+    if not ids:
+        return "0 new verify jobs: every load-bearing row already has a verifier"
+    ids = list(dict.fromkeys(ids))
+    have = sum(i in verify_history(run_dir(run))[0] for i in ids)
+    if have == len(ids):
+        return f"0 new verify jobs: all {len(ids)} IDs already verified"
+    return (f"0 new verify jobs: {have} of {len(ids)} IDs already verified; the others are not verifiable rows "
+            "(unknown, INFERENCE, quote not ok, internal, or left after two failed verify jobs)")
+
+
 def summary(run):
     """Counts of this run's jobs by state and type. A deep carry's prior jobs are not counted: `prior` says how many
     there are (that key only in a deep carry)."""
@@ -872,7 +886,7 @@ def main(argv=None):
         except (ValueError, OSError) as e:
             sys.exit(f"error: {e}")
     elif a.cmd == "verify-batches":
-        print("\n".join(verify_batches(a.run, a.ids, a.adjudicate, a.size)))
+        print("\n".join(verify_batches(a.run, a.ids, a.adjudicate, a.size)) or nothing_to_verify(a.run, a.ids, a.adjudicate))
     elif a.cmd == "launchable":
         print(json.dumps(launchable(a.run), indent=2))
     elif a.cmd in ("lock", "unlock"):

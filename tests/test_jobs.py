@@ -672,6 +672,21 @@ class VerifyBatchesTest(unittest.TestCase):
         self.assertEqual(self.claims("v01")["lenses"], ["refetch", "numbers", "contrary", "origin"])
         self.assertEqual(jobs.verify_batches(self.run), [])
 
+    def test_cli_says_so_when_every_id_already_has_a_verifier(self):
+        # Run 2026-11-25 (q1 termite): verify-batches --ids printed nothing, so the step left no trace
+        jobs.verify_batches(self.run)
+        ids = ["c01-001", "c02-001"]
+        for args, line in ((ids, "0 new verify jobs: all 2 IDs already verified"),
+                           (ids + ["calc-001"], "0 new verify jobs: 2 of 3 IDs already verified; the others are not "
+                                                "verifiable rows (unknown, INFERENCE, quote not ok, internal, or left after two failed verify jobs)"),
+                           ([], "0 new verify jobs: every load-bearing row already has a verifier")):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                jobs.main(["verify-batches", str(self.run), *(["--ids", *args] if args else [])])
+            self.assertEqual(out.getvalue().strip(), line)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            jobs.main(["verify-batches", str(self.run), "--adjudicate"])
+        self.assertEqual(out.getvalue().strip(), "0 new adjudicator jobs: no refuted load-bearing row awaits one")
+
     def test_rows_numbers_are_built_on_and_red_team_check_rows_are_load_bearing(self):
         # Task 23: the headline size's two shares sat under an optional item and were never verified; neither were
         # the 81 rows the red team's checks found
