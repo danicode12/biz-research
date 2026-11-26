@@ -47,6 +47,29 @@ def gapfinder(run, unmet, admit=True):
     return f
 
 
+class PriorJobStopRuleTest(unittest.TestCase):  # review: a deep carry's prior job that reads as pending
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = make_run(self.tmp.name, cap=1)
+        jobs.new_job(self.run, "collect", {"items": ["K03"]})  # c01: the prior job, never done here
+        (self.run / "local").mkdir()
+        (self.run / "local" / "prior-ids.json").write_text(json.dumps({"source": "old", "rows": [], "jobs": ["c01"]}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_evaluate_neither_raises_nor_fails_a_pending_prior_job(self):
+        coverage(self.run, ("K03", False, 0))
+        wave(self.run, 1, ids=("c02",))
+        gapfinder(self.run, ["K03"])
+        gapfinder(self.run, ["K03"])
+        self.assertIn("c01", jobs.pending(self.run))
+        out = stoprule.evaluate(self.run)
+        self.assertEqual((out["fired"], out["skipped"]), ("c", []))
+        self.assertFalse(jobs.is_failed(self.run, "c01"))
+        self.assertFalse((self.run / "jobs" / "c01.failed").exists())
+
+
 class StopRuleTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

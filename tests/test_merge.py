@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import merge
@@ -124,6 +125,32 @@ class MergeTest(unittest.TestCase):
                 self.assertEqual(next(csv.DictReader(f))["quote_ok"], "False")
             cov = {c["item"]: c for c in json.loads((run / "coverage.json").read_text())}
             self.assertFalse(cov["K01"]["met"])
+
+    def _snapshot_norms(self, run):
+        """How many times one merge normalizes the text of sources/a.txt."""
+        text = (run / "sources" / "a.txt").read_text()
+        with mock.patch.object(merge, "norm", wraps=merge.norm) as n:
+            merge.merge(run)
+        return sum(1 for c in n.call_args_list if c.args and c.args[0] == text)
+
+    def test_a_snapshot_quoted_by_many_rows_is_read_once_per_merge(self):
+        # Run 2026-11-10: a 451 MB snapshot cited by 6 rows cost 51 s per row, 5-8 minutes per merge
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d, {"c01": [row(f"c01-00{i}", "K01", "bls") for i in range(1, 4)]})
+            self.assertEqual(self._snapshot_norms(run), 1)
+
+    def test_a_second_merge_rechecks_only_rows_or_snapshots_that_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d, {"c01": [row("c01-001", "K01", "bls"), row("c01-002", "K01", "bls")]})
+            merge.merge(run)
+            self.assertEqual(self._snapshot_norms(run), 0)  # nothing changed: answered from the cache
+            self.assertEqual(merge.merge(run)["quote_ok"], 2)
+            (run / "evidence" / "c01.jsonl").write_text(json.dumps(row("c01-001", "K01", "bls")) + "\n" +
+                                                        json.dumps(row("c01-002", "K01", "bls", quote="95 establishments")) + "\n")
+            self.assertEqual(merge.merge(run)["rejects"], 1)  # an edited quote is checked again
+            (run / "sources" / "a.txt").write_text("There were 95 establishments in Puerto Rico in 2025.")
+            s = merge.merge(run)  # an edited snapshot is checked again
+            self.assertEqual((s["quote_ok"], s["rejects"]), (1, 1))
 
     def test_worst_verdict_wins_and_blocks_coverage(self):
         with tempfile.TemporaryDirectory() as d:
@@ -314,6 +341,15 @@ class MergeTest(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 merge.main([str(run), "--usable-facts"])
             self.assertEqual(out.getvalue().splitlines(), ["c01-001\tK01\tc\t92\t"])
+
+    # Task 10 review (C1): the estimator has web tools, so its outside view lists external rows only
+    def test_usable_facts_leaves_out_internal_rows(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import analysis_fixture as fx
+        with tempfile.TemporaryDirectory() as d:
+            ids = [line.split("\t")[0] for line in merge.usable_facts(fx.make_run(d))]
+            self.assertIn("c01-001", ids)
+            self.assertNotIn("d01-001", ids)
 
     # re-review (B): Spanish and PR sources write decimal commas and space-grouped thousands
     def test_values_match_decimal_commas_and_spaced_thousands(self):

@@ -9,8 +9,10 @@ from datetime import datetime, timedelta, timezone
 
 import jobs
 import ledger_add
-from common import SKILL_DIR, active_path, append_jsonl, log_event, now_iso, parse_iso, read_jsonl, run_dir, run_mutex
+from common import (EFFORTS, SKILL_DIR, active_path, append_jsonl, flags, log_event, log_since_carry, model_map, now_iso,
+                    parse_iso, plan_flags, prior_ids, prior_jobs, read_jsonl, resolve_model, run_dir, run_mutex)
 from jobs import summary as job_summary
+import resolve
 from resolve import load_ledger
 from usage import cut_by_limit, read_usage, usage_file
 
@@ -22,7 +24,77 @@ RETRY_MAX_S = 6 * 3600  # an agent-written Retry-After never pushes a retry furt
 FC_BUDGET = re.compile(r"\*\*Firecrawl credit budget:\*\*\s*([\d,]+)", re.I)
 FC_SEARCH_CREDITS = 2  # a Firecrawl search costs about 2 credits and a plain scrape 1; a stealth scrape costs more
 
-log = log_event  # status.py log RUN <event> <detail> --next <step>
+def log(run, event, detail, next_step=None):
+    """status.py log RUN <event> <detail> --next <step>. An `approval` line also records the depth-stage flags the
+    owner approved (plan_flags), when PLAN.md set any: resume reads them from the approval after the latest carry. It
+    then also records plan_controls, the hash of the PLAN.md lines the depth stage reads live (depth.plan_controls)."""
+    pf = plan_flags(run) if event == "approval" else {}
+    if not pf:
+        log_event(run, event, detail, next_step)
+        return
+    import depth  # here, not at the top: depth imports status (only a flagged plan's approval reads it)
+    log_event(run, event, detail, next_step, plan_flags=pf, plan_controls=depth.plan_controls(run))
+
+
+# engine.md §5 step 4's fallback: the step after the latest stage line (after the latest carry line)
+STAGE_STEPS = [("collection stopped", "engine 3.2: verification"), ("verified", "engine 4.1: analyze"),
+               ("analyzed", "engine 4.2: red team"), ("red-teamed", "engine 4.3: write"), ("graded", "4 deliver"),
+               ("shipped with residue", "4 deliver"), ("delivered", "5 lessons"), ("lessons saved", "done")]
+# collection and verification steps, also when usage.py pause wrapped them ("engine: paused ...; then <step>")
+FROZEN_SKIP = re.compile(r"(?:^|; then )(?:engine (?:2|3)\b|engine: verification)")
+
+
+# a depth run (depth: v1 logged at approval): "analyzed" resumes at the depth stage, "deepened" at the red team
+DEPTH_STAGE_STEPS = [("deepened", "engine 4.2: red team"), ("analyzed", "engine 4.1b: depth stage")]
+
+
+def stage_steps(run):
+    """STAGE_STEPS, with the depth stage's two lines first when the latest approval logged depth v1."""
+    return DEPTH_STAGE_STEPS + STAGE_STEPS if approved_flags(run).get("depth") == "v1" else STAGE_STEPS
+
+
+def resume_point(run):
+    """Where a resumed conductor continues, read only from the log after the latest carry line (a carried log holds
+    the source run's approval and stage lines): {"step", "why"}. No approval there: the plan step (SKILL.md §2;
+    after a plain carry, analysis-campaign.md §0 step 2). Else the latest Next from that approval on, except that a `carry --frozen` run (stop.json rule frozen) never enters collection or
+    verification: such a Next becomes engine 4.1. With no Next: the step after the latest stage line, else engine 2
+    (before stop.json) or engine 3.1 (after it). A void depth trial (a `void` line, or RUN/depth/void.json, which only
+    a depth run writes) is done, whatever its Next."""
+    run = run_dir(run)
+    entries = log_since_carry(run)
+    approvals = [n for n, e in enumerate(entries) if e.get("event") == "approval"]
+    if not approvals:
+        carry = entries[0] if entries and entries[0].get("event") == "carry" else None
+        if carry and carry.get("mode") != "deep":  # a plain carry starts an analysis campaign
+            return {"step": "plan", "why": "no approval after the latest carry line: references/analysis-campaign.md §0 "
+                                           "step 2 (an analysis campaign: BRIEF.md and PLAN.md with its Carry line, ask once)"}
+        return {"step": "plan", "why": "no approval after the latest carry line: SKILL.md §2 (show PLAN.md, ask once)"}
+    if any(e.get("event") == "void" for e in entries) or (run / "depth" / "void.json").exists():
+        return {"step": "done (void trial)", "why": "the depth question is void (a void line or depth/void.json): "
+                                                   "no memo is written or graded; run jobs.py unlock RUN and stop"}
+    stop = _json(run / "stop.json")
+    frozen = bool(stop) and stop.get("rule") == "frozen"
+    nxt = next((e["next"] for e in reversed(entries[approvals[-1]:]) if isinstance(e.get("next"), str) and e["next"]), None)
+    if nxt and not (frozen and FROZEN_SKIP.search(nxt)):
+        return {"step": nxt, "why": "the latest Next after the latest approval"}
+    if frozen:
+        return {"step": "engine 4.1: analyze", "why": "carried with --frozen: the collection loop (§2) and §3 never run"}
+    stages = [str(e.get("detail") or "") for e in entries if e.get("event") == "stage"]
+    steps = stage_steps(run)
+    for detail in reversed(stages):
+        step = next((s for k, s in steps if detail.startswith(k)), None)
+        if step:
+            return {"step": step, "why": f"the step after the stage line {detail!r}"}
+    return ({"step": "engine 3.1: verification", "why": "stop.json exists and no stage line follows it"} if stop
+            else {"step": "engine 2: wave loop", "why": "approved, nothing logged since"})
+
+
+def approved_flags(run):
+    """The plan flags logged by the latest approval after the latest carry line, else {} (never approved, or the
+    approval is the source run's)."""
+    ap = [e for e in log_since_carry(run) if e.get("event") == "approval"]
+    f = ap[-1].get("plan_flags") if ap else None
+    return f if isinstance(f, dict) else {}
 
 
 def grade_line(run):
@@ -40,10 +112,14 @@ def grade_line(run):
 
 
 def firecrawl_spend(run):
-    """(searches, scrapes, estimated credits, the plan's budget or None), from the agents' result counts. A job run
-    again overwrote its result, so this is a floor."""
+    """(searches, scrapes, estimated credits, the plan's budget or None), from the agents' result counts of this run's
+    jobs (a deep carry's prior jobs spent the source run's credits). A job run again overwrote its result, so this is
+    a floor."""
     s = p = 0
+    skip = prior_jobs(run)
     for f in (run / "jobs").glob("*.result.json"):
+        if f.name.split(".")[0] in skip:
+            continue
         c = (_json(f) or {}).get("counts")
         if isinstance(c, dict):
             s += c["firecrawl_searches"] if isinstance(c.get("firecrawl_searches"), int) else 0
@@ -72,6 +148,8 @@ def render(run):
     lines = [f"# STATUS: {run.name}", "", f"_Generated {now_iso()} by status.py from files on disk. Do not edit._", "",
              "## Jobs", f"- total {js['total']} · done {js['done']} · pending {js['pending']} · failed {js['failed']}"]
     lines += [f"  - {t}: done {c['done']}, pending {c['pending']}, failed {c['failed']}" for t, c in sorted(js["by_type"].items())]
+    if js.get("prior"):
+        lines.append(f"  - prior jobs carried from {prior_ids(run).get('source')}: {js['prior']} (not counted above)")
     lines += ["", "## Evidence"]
     if ms:
         lines += [f"- rows {ms['rows']} · found {ms['found']} · quotes verified in snapshot {ms['quote_ok']} · rejects {ms['rejects']}",
@@ -178,16 +256,43 @@ def mark_launch(run, typed=()):
         n = max((w.get("wave", 0) for w in ws), default=0) + 1
         stamp = now_iso()
         specs = {j: json.loads((run / "jobs" / f"{j}.json").read_text(encoding="utf-8")) for j in ids}
+        for j in ids:  # the run statistics a writer can cite, as of its launch (a write job may wait for verify waves)
+            if specs[j].get("type") == "write":
+                resolve.snapshot_stats(run, j)
+        # only a model name reaches the workflow: an analyze job's "xlsx" flag or any non-string never does
+        args = [{"id": j, **{k: specs[j][k] for k in ("role", "model") if isinstance(specs[j].get(k), str) and specs[j][k]}}
+                for j in ids]
+        fl = flags(run)
+        if fl["firecrawl"] == "off":  # P3: engine/wave.js adds the Firecrawl-off paragraph to these jobs' prompts
+            args = [{**a, "firecrawl": "off"} for a in args]
+        if prior_jobs(run):  # a deep carry: engine/wave.js adds the paragraph on the source run's jobs (cards unchanged)
+            args = [{**a, "carry": "deep"} for a in args]
+        import depth_io  # here, not at the top: depth_io imports `cards` lazily (inside ledger()), and `cards` imports merge
+        for a in args:  # the depth stage: engine/wave.js adds a paragraph naming the job's section of depth-modes.md
+            if sec := depth_io.section_for(run, specs[a["id"]]):
+                a["depth"] = sec
+        extra, missing = {}, []
+        if model_map(fl) is not None:  # P2: never refuse a job without a model; resolve it from the map, never edit the spec
+            for a in args:
+                missing += [] if "model" in a else [a["id"]]
+                a["model"] = resolve_model(fl, jobs.job_role(specs[a["id"]]["type"], specs[a["id"]]), a.get("model"))
+            extra["models"] = {a["id"]: a["model"] for a in args}
+        for a in args:  # P7: an effort level reaches the workflow only when it is one agent() accepts
+            if specs[a["id"]].get("effort") in EFFORTS:
+                a["effort"] = specs[a["id"]]["effort"]
+        if any("effort" in a for a in args):
+            extra["efforts"] = {a["id"]: a.get("effort", "default") for a in args}
         append_jsonl(run / "waves.jsonl", {"wave": n, "event": "launch", "ts": stamp, "jobs": ids,
                                            "trimmed": fit.get("trimmed", 0), "held": len(fit.get("held") or []),
-                                           "usage": read_usage(run)})
+                                           "usage": read_usage(run), **extra})
+        if missing:
+            log(run, "model", f"wave {n}: no model in the spec of {' '.join(missing)}: launched on "
+                              f"{', '.join(sorted({extra['models'][j] for j in missing}))} from the plan's model map")
         log(run, "launch", f"wave {n}: {' '.join(ids)}",
             next_step=f"engine: wave {n} in flight: when it ends (or on resume), run status.py mark-done {run}")
     _render_quietly(run)
-    # only a model name reaches the workflow: an analyze job's "xlsx" flag or any non-string never does
     return {"run": str(run), "skill": str(SKILL_DIR), "wave": n, "stamp": stamp, "typed": sorted(set(typed)),
-            "jobs": [{"id": j, **{k: specs[j][k] for k in ("role", "model") if isinstance(specs[j].get(k), str) and specs[j][k]}}
-                     for j in ids]}
+            "jobs": args}
 
 
 def waves_without_result(ws, jid):
@@ -206,24 +311,42 @@ def _wrote_since(path, t):
     return path.exists() and path.stat().st_size > 0 and path.stat().st_mtime >= t
 
 
+def throttled_url(what):
+    """The url a throttled lookup names: `what` itself when, stripped, it is one token ledger_add accepts as a url;
+    else its first whitespace-separated token when that one is (a URL plus prose); else None (a query)."""
+    tokens = what.split()
+    for tok in ([what.strip()] if len(tokens) == 1 else tokens[:1]):
+        if ledger_add.URL_RE.fullmatch(tok):
+            return tok
+    return None
+
+
 def throttled_again(run, jid, thr):
     """A retry job's lookups that were throttled again are not retried again: each becomes a blocked gap row in its
-    evidence (once), and the log says so. A URL lookup's row carries the url (the blocked-row contract); a query's
-    row carries it as searches."""
+    evidence (once: a re-run writes no duplicate), and the log says so; a row ledger_add refuses is logged, never raised. Every row is type UNKNOWN, which ledger_add
+    validates on its searches (the full `what`); a row whose `what` names a url (throttled_url) also carries it.
+    Returns the lookups it wrote rows for."""
     have = {r.get("claim") for r in read_jsonl(run / "evidence" / f"{jid}.jsonl") if isinstance(r, dict)}
+    served = ledger_add.job_items(run, jid)  # a blocked row of a job that serves items needs one of them
     new = []
     for t in thr:
         claim = f"throttled again after one retry: {t['what']}"
         if claim in have:
             continue
         what = str(t["what"])
-        ledger_add.add(run, jid, {"claim": claim, "type": "UNKNOWN", "state": "blocked", "searches": [what],
-                                  "routes": [f"{t.get('tool') or 'tool'} throttled twice: not retried again"],
-                                  **({"url": what} if what.startswith(("http://", "https://")) else {})})
+        url = throttled_url(what)
+        try:
+            ledger_add.add(run, jid, {"claim": claim, "type": "UNKNOWN", "state": "blocked", "searches": [what],
+                                      "routes": [f"{t.get('tool') or 'tool'} throttled twice: not retried again"],
+                                      **({"item": served[0]} if served else {}), **({"url": url} if url else {})})
+        except ValueError as e:  # a refused gap row never aborts mark-done mid-wave: log it and go on
+            log(run, "throttled", f"{jid}: gap row refused for {what!r}: {e}")
+            continue
         have.add(claim)
         new.append(what)
     if new:
         log(run, "throttled", f"{jid}: lookups throttled again, not retried again (gap rows): {'; '.join(new)}")
+    return new
 
 
 def requeue_throttled(run, ids, now=None):
@@ -364,6 +487,7 @@ def main(argv=None):
     md.add_argument("--cut", action="store_true",
                     help="this session stopped at a usage limit while the wave ran: the wave costs its jobs nothing")
     sub.add_parser("lessons").add_argument("run")
+    sub.add_parser("resume-point").add_argument("run")
     a = ap.parse_args(argv)
     if a.cmd == "render":
         print(render(a.run))
@@ -375,6 +499,8 @@ def main(argv=None):
         print(json.dumps(mark_done(a.run, a.next, cut_reported=a.cut), indent=2))
     elif a.cmd == "lessons":
         print(json.dumps(lessons(a.run), indent=2, ensure_ascii=False))
+    elif a.cmd == "resume-point":
+        print(json.dumps(resume_point(a.run), indent=2))
 
 
 if __name__ == "__main__":

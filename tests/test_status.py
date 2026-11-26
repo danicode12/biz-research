@@ -315,6 +315,83 @@ class WaveRecordTest(unittest.TestCase):
         self.assertEqual(ledger_add.problems({**gaps[1], "type": "CLAIM"}, self.run), [])  # blocked rules on their own
         self.assertTrue(any("not retried again" in e["detail"] for e in read_jsonl(self.run / "log.jsonl")))
 
+    def test_a_retry_throttled_again_on_a_job_that_serves_items_gets_gap_rows_with_its_item(self):
+        # Runs 2026-11-09 and 2026-11-10: mark-done crashed with "a blocked row needs item: one of K03"
+        now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+        c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K03", "K04"]})
+        thr = [{"what": "https://example.gov/contract.pdf", "tool": "fetch", "retry_after": None}]
+        fit(self.run, [c])
+        status.mark_launch(self.run)
+        agent_done(self.run, c, throttled=thr)
+        r = status.mark_done(self.run, now=now)["retries"][0]
+        fit(self.run, [r])
+        status.mark_launch(self.run)
+        agent_done(self.run, r, throttled=thr)  # throttled again
+        status.mark_done(self.run, now=now)
+        gaps = [g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"]
+        self.assertEqual([g.get("item") for g in gaps], ["K03"])
+
+    def test_a_throttled_url_plus_prose_never_crashes_mark_done(self):
+        # Run 2026-11-25 (trial q4): `what` was a URL plus prose, passed whole as url; ledger_add refused it and
+        # mark-done aborted mid-wave
+        now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+        incident = ("https://api.bls.gov/publicAPI/v2/timeseries/data/OEUN000000000000043405101 and ...04 "
+                    "(OEWS CSR employment, mean annual wage)")
+        thr = [{"what": incident, "tool": "fetch"}, {"what": "  https://example.gov/a  ", "tool": "fetch"},
+               {"what": "(https://x and y)", "tool": "fetch"}]
+        c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K03"]})
+        fit(self.run, [c])
+        status.mark_launch(self.run)
+        agent_done(self.run, c, throttled=thr)
+        r = status.mark_done(self.run, now=now)["retries"][0]
+        fit(self.run, [r])
+        status.mark_launch(self.run)
+        agent_done(self.run, r, throttled=thr)  # throttled again
+        status.mark_done(self.run, now=now)
+        self.assertEqual(status.throttled_again(self.run, r, thr), [])  # a re-run writes no duplicate
+        gaps = [g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"]
+        self.assertEqual([(g.get("url"), g["searches"]) for g in gaps], [
+            ("https://api.bls.gov/publicAPI/v2/timeseries/data/OEUN000000000000043405101", [incident]),
+            ("https://example.gov/a", ["  https://example.gov/a  "]),
+            (None, ["(https://x and y)"])])
+        self.assertEqual([ledger_add.problems(g, self.run) for g in gaps], [[], [], []])
+
+    def test_a_refused_gap_row_is_logged_and_mark_done_goes_on(self):
+        # release review M10: any other ledger_add refusal must not abort mark-done mid-wave either
+        now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+        thr = [{"what": "pest control PR", "tool": "fetch"}]
+        c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K3"]})  # not a valid checklist ID
+        fit(self.run, [c])
+        status.mark_launch(self.run)
+        agent_done(self.run, c, throttled=thr)
+        r = status.mark_done(self.run, now=now)["retries"][0]
+        fit(self.run, [r])
+        status.mark_launch(self.run)
+        agent_done(self.run, r, throttled=thr)
+        status.mark_done(self.run, now=now)  # no raise
+        self.assertIsNone(status.inflight(status.waves(self.run)))  # the wave closed
+        self.assertEqual([g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"], [])
+        self.assertTrue(any("gap row refused" in e["detail"] and "pest control PR" in e["detail"]
+                            for e in read_jsonl(self.run / "log.jsonl")))
+
+    def test_the_writers_launch_refreshes_its_stats_snapshot(self):
+        # release review M1: a write job created while verify jobs were pending kept counts from before their verdicts
+        ms = self.run / "verification" / "merge-summary.json"
+        ms.write_text(json.dumps({"rows": 10, "verification": {"contradicted": 0}}))
+        w = jobs.new_job(self.run, "write", {"deliverable": "deliverables/memo.md"})
+        snap = self.run / "verification" / f"stats-at-write-{w}.json"
+        self.assertEqual(json.loads(snap.read_text())["verified_contradicted"], 0)
+        ms.write_text(json.dumps({"rows": 10, "verification": {"contradicted": 3}}))  # verdicts before the launch
+        c = jobs.new_job(self.run, "collect", {"question": "q"})
+        fit(self.run, [c])
+        status.mark_launch(self.run)  # another job's launch leaves the snapshot alone
+        self.assertEqual(json.loads(snap.read_text())["verified_contradicted"], 0)
+        agent_done(self.run, c)
+        status.mark_done(self.run)
+        fit(self.run, [w])
+        status.mark_launch(self.run)
+        self.assertEqual(json.loads(snap.read_text())["verified_contradicted"], 3)  # what the writer now sees
+
     def test_agent_written_retry_after_is_bounded(self):
         now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
         ids = [jobs.new_job(self.run, "collect", {"question": "q"}) for _ in range(2)]

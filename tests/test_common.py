@@ -117,9 +117,11 @@ class CommonTest(unittest.TestCase):
 
     def test_plan_params_defaults(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(common.plan_params(d), {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0})
+            self.assertEqual(common.plan_params(d), {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0,
+                                                           "carry": None, "gap_cap": 40})
             (Path(d) / "plan.json").write_text('{"tier": "deep", "wave_cap": 5, "usage_per_job": null}')
-            self.assertEqual(common.plan_params(d), {"tier": "deep", "wave_cap": 5, "usage_per_job": 1.0})
+            self.assertEqual(common.plan_params(d), {"tier": "deep", "wave_cap": 5, "usage_per_job": 1.0,
+                                                           "carry": None, "gap_cap": 40})
             for tier, cap in (("deep", 8), ("campaign", 30)):  # every engine run has a cap, so every run ends
                 (Path(d) / "plan.json").write_text(f'{{"tier": "{tier}", "wave_cap": null}}')
                 self.assertEqual(common.plan_params(d)["wave_cap"], cap)

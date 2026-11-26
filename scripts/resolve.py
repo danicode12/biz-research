@@ -6,10 +6,10 @@ import re
 import sys
 from pathlib import Path
 
-from common import is_deliverable, run_dir
+from common import is_deliverable, own_specs, run_dir
 
 LOOKS_LIKE_ID = re.compile(r"^[a-z]+\d*-\d+$")
-ID = re.compile(r"^(?:[a-z]\d{2,}|calc)-\d{3}$")
+ID = re.compile(r"^(?:[a-z]\d{2,}|calc)-\d{3,}$")  # 3+ digits: a Campaign model passes calc-1000
 # the [J] may follow the unit words ("2–3% a year [J]"): at most 2 digit-free words between
 # the number starts after whitespace and is never a [citation]
 JUDGMENT = re.compile(r"(?<!\S)([^\s\[]*\d\S*)(?:\s+[^\s\[\d]+){0,2}\s*\[J\]", re.I)
@@ -120,19 +120,44 @@ def load_ledger(run):
         return {r["id"]: r for r in csv.DictReader(f)}
 
 
-def unusable(ledger, rid, seen=()):
+def _flagged(r):
+    return r.get("quote_ok") == "False" or r.get("verification") in ("unsupported", "contradicted")
+
+
+def _inputs_unusable(ledger, rid, r, memo):
+    memo[rid] = True  # in progress: reaching this row again is a cycle
+    return any(_as_input(ledger, i.strip(), memo) for i in (r.get("inputs") or "").split(",") if i.strip())
+
+
+def _as_input(ledger, rid, memo):
+    """rid's verdict as a calc input, cached in memo. Path-independent: a row on a cycle is unusable however it is reached."""
+    if rid not in memo:
+        r = ledger.get(rid)
+        memo[rid] = (False if r is None else _flagged(r) or r.get("state") in ("not_found", "blocked", "error")
+                     or _inputs_unusable(ledger, rid, r, memo))
+    return memo[rid]
+
+
+def unusable(ledger, rid, seen=(), memo=None):
     """Merge rejected the row, a verifier refuted it, or (calc rows) one of its inputs is unusable: an input that found
-    nothing (not_found, blocked, error), or a cycle back to a row already on the path."""
-    if rid in seen:  # a row that rests on itself rests on nothing
-        return True
+    nothing (not_found, blocked, error), or any cycle among its inputs. A missing row is not unusable. Linear in the
+    rows reachable: each row's input-level verdict is cached in memo (a dict; pass one across a loop over a ledger,
+    it is only valid for that unchanged ledger). seen: rows already on the path, treated as in progress (a cycle)."""
+    memo = {} if memo is None else memo
+    if seen:  # called as an input, below the rows in seen
+        return _as_input(ledger, rid, {**memo, **dict.fromkeys(seen, True)})
     r = ledger.get(rid)
     if r is None:
         return False
-    if r.get("quote_ok") == "False" or r.get("verification") in ("unsupported", "contradicted"):
+    if _flagged(r):
         return True
-    if seen and r.get("state") in ("not_found", "blocked", "error"):  # a calc input must be found evidence
-        return True
-    return any(unusable(ledger, i.strip(), (*seen, rid)) for i in (r.get("inputs") or "").split(",") if i.strip())
+    had = memo.get(rid)
+    res = _inputs_unusable(ledger, rid, r, memo)
+    if had is None:
+        del memo[rid]
+    else:
+        memo[rid] = had
+    return res
 
 
 def units(text):
@@ -195,10 +220,37 @@ def owner_facts(run):
     return "\n".join(out)
 
 
+def stats_snapshot(run, jid):
+    """RUN/verification/stats-at-write-<jid>.json: the run statistics as a write job found them (jobs.new_job writes
+    it when the job is created, and status.mark_launch again when the writer launches)."""
+    return run_dir(run) / "verification" / f"stats-at-write-{jid}.json"
+
+
+def snapshot_stats(run, jid):
+    path = stats_snapshot(run, jid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(live_stats(run_dir(run)), indent=2), encoding="utf-8")
+
+
 def run_stats(run):
-    """The run statistics a deliverable may cite as [run:<key>] (the Method note), from merge-summary.json,
-    citecheck.json and coverage.json. Counts are whole numbers; a *_share is a fraction, cited as a % (0.107 is 11%).
-    Item counts cover evidence items only: deliverable items (K01, K02, [D]) are the grader's, never met by evidence."""
+    """The run statistics a deliverable may cite as [run:<key>]: the snapshot of this run's latest write job, when it
+    has one, else the live ones (live_stats). A verify wave after the draft (engine.md §4.3) moves the live
+    verified_* counts; the memo cites the numbers its writer saw."""
+    writes = [j for j, s in own_specs(run, strict=False).items() if isinstance(s, dict) and s.get("type") == "write"]
+    if writes:
+        try:
+            snap = json.loads(stats_snapshot(run, max(writes, key=lambda j: int(j[1:]))).read_text(encoding="utf-8"))
+            if isinstance(snap, dict):
+                return snap
+        except (OSError, ValueError):
+            pass
+    return live_stats(run)
+
+
+def live_stats(run):
+    """The run statistics now, from merge-summary.json, citecheck.json and coverage.json. Counts are whole numbers; a
+    *_share is a fraction, cited as a % (0.107 is 11%). Item counts cover evidence items only: deliverable items (K01,
+    K02, [D]) are the grader's, never met by evidence."""
     def load(p):
         try:
             o = json.loads(p.read_text(encoding="utf-8"))
@@ -241,19 +293,14 @@ def _stat_row(key, value):
 
 
 def unused_checks(run, ledger, cited):
-    """Red-team check jobs (key "redteam:...") that found usable rows, none of which the deliverable cites: the
-    check tested the conclusion, so the memo must use it or say why not, citing a row."""
-    out = []
-    for spec_file in sorted((run / "jobs").glob("*.json")) if (run / "jobs").is_dir() else []:
-        j = spec_file.stem
-        try:
-            spec = json.loads(spec_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if "." in j or not isinstance(spec, dict) or not str(spec.get("key") or "").startswith("redteam:"):
+    """Red-team check jobs (key "redteam:...") of this run (never a deep carry's prior ones) that found usable rows, none
+    of which the deliverable cites: the check tested the conclusion, so the memo must use it or say why not, citing a row."""
+    out, memo = [], {}
+    for j, spec in own_specs(run, strict=False).items():  # a deep carry's prior checks are the source run's
+        if not str(spec.get("key") or "").startswith("redteam:"):
             continue
         rows = [i for i, r in ledger.items() if i.startswith(f"{j}-") and r.get("state") == "found"
-                and not unusable(ledger, i)]
+                and not unusable(ledger, i, memo=memo)]
         if rows and not set(rows) & cited:
             out.append({"job": j, "question": str(spec.get("question") or "")[:120], "usable_rows": len(rows)})
     return out
@@ -271,7 +318,7 @@ def resolve(run, deliverable, checks=True, brief=False):
               "not_in_memo": []}
     text, missing = expand_footnotes(Path(deliverable).read_text(encoding="utf-8"))
     report["dangling"] += missing
-    cited_ids = set()
+    cited_ids, memo = set(), {}
     for para in units(text):
         report["judgments"] += [{"number": m.group(1), "text": _line(para, m.start())} for m in JUDGMENT.finditer(para)]
         para = JUDGMENT.sub(" ", para)
@@ -283,7 +330,7 @@ def resolve(run, deliverable, checks=True, brief=False):
         cited_ids.update(ids)
         report["dangling"] += [t for t in toks if t not in ledger or not ID.match(t)]
         report["dangling"] += [f"run:{k}" for k in keys if k not in stats] + (["brief"] if said and not owner else [])
-        report["unusable"] += [i for i in ids if unusable(ledger, i)]
+        report["unusable"] += [i for i in ids if unusable(ledger, i, memo=memo)]
         clean = DATES.sub(" ", BANDS.sub(" ", BRACKETS.sub(" ", para)))
         for pat in STRIP:
             clean = pat.sub(" ", clean)

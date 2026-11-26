@@ -285,6 +285,18 @@ class JobsTest(unittest.TestCase):
             self.assertIn("no collect template named 'nope'", err.getvalue())
             self.assertEqual(jobs.all_ids(run), ["c01", "c02"])
 
+    def test_a_job_waits_for_the_jobs_it_runs_after(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            a = jobs.new_job(run, "leaf", {"leaf": "P1.1.1"})
+            u = jobs.new_job(run, "reduce", {"sub": "P1.1", "after": [a]})
+            got = jobs.launchable(run)
+            self.assertIn(a, got["launch"])
+            self.assertIn(u, got["held"])
+            jobs.fail(run, a, "test")  # a failed job holds nothing back: it is a disclosed gap
+            self.assertIn(u, jobs.launchable(run)["launch"])
+
+
 def finish(run, jid):
     """A collect job's agent wrote one found row and a complete result; validate it."""
     row = {"id": f"{jid}-001", "state": "found", "snapshot": "sources/x.txt"}
@@ -607,6 +619,27 @@ class GapFinderTest(unittest.TestCase):
         budgets = [json.loads((self.run / "jobs" / f"{j}.json").read_text())["budget"] for j in out["created"]]
         self.assertEqual(budgets, [jobs.DEFAULT_BUDGET["collect"], jobs.DEFAULT_BUDGET["estimate"]])
 
+    def test_an_estimate_proposal_with_items_and_no_serves_is_admitted(self):
+        # Runs 2026-11-25 (q1 termite, d9 mosquito): "serves None" for an estimate proposal that carried items
+        est = {"type": "estimate", "key": "estimate:size:analog", "items": ["K04"], "quantity": "market size",
+               "unit": "USD", "framing": "analog", "base": "Florida"}
+        proposals(self.run, "f01", [{**est, "question": "q"}, {**est, "key": "estimate:size:skeptic"},
+                                    {**est, "key": "c", "type": "collect", "question": "q"},
+                                    {**est, "key": "estimate:x", "items": ["K99"], "question": "q"}])
+        out = jobs.admit(self.run, "f01", "all")
+        self.assertEqual(out["created"], ["e01", "e02"])
+        self.assertEqual([i[:2] for i in out["invalid"]], ["3:", "4:"])  # a collect proposal still needs serves
+        specs = [json.loads((self.run / "jobs" / f"{j}.json").read_text()) for j in out["created"]]
+        self.assertEqual([s["items"] for s in specs], [["K04"], ["K04"]])
+        self.assertEqual(specs[1]["question"], "Estimate market size (analog framing)")  # no question: from quantity
+        # release review M4: an estimate that serves several items keeps them all (an estimate spec's items is a list)
+        proposals(self.run, "f01", [{**est, "key": "estimate:size:top-down", "items": ["K04", "K03", "K04"]},
+                                    {**est, "key": "estimate:size:bottom-up", "items": ["K04", "K99"]}])
+        out = jobs.admit(self.run, "f01", "all")
+        self.assertEqual(json.loads((self.run / "jobs" / f"{out['created'][0]}.json").read_text())["items"], ["K04", "K03"])
+        self.assertEqual(len(out["created"]), 1)
+        self.assertIn("'K99' is not a checklist item", out["invalid"][-1])
+
     def test_a_long_proposals_file_is_fine(self):  # own: the 8,000-character cap cut real proposals
         proposals(self.run, "f01", [prop(f"k{i}", why="w" * 900) for i in range(12)])
         self.assertEqual(jobs.proposals_problem(self.run, "f01"), "")
@@ -645,6 +678,21 @@ class VerifyBatchesTest(unittest.TestCase):
         self.assertEqual([self.claims(j)["claims"] for j in made], [["c01-001", "c02-001"], ["c01-002", "c01-003"]])
         self.assertEqual(self.claims("v01")["lenses"], ["refetch", "numbers", "contrary", "origin"])
         self.assertEqual(jobs.verify_batches(self.run), [])
+
+    def test_cli_says_so_when_every_id_already_has_a_verifier(self):
+        # Run 2026-11-25 (q1 termite): verify-batches --ids printed nothing, so the step left no trace
+        jobs.verify_batches(self.run)
+        ids = ["c01-001", "c02-001"]
+        for args, line in ((ids, "0 new verify jobs: all 2 IDs already verified"),
+                           (ids + ["calc-001"], "0 new verify jobs: 2 of 3 IDs already verified; the others are not "
+                                                "verifiable rows (unknown, INFERENCE, quote not ok, internal, or left after two failed verify jobs)"),
+                           ([], "0 new verify jobs: every load-bearing row already has a verifier")):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                jobs.main(["verify-batches", str(self.run), *(["--ids", *args] if args else [])])
+            self.assertEqual(out.getvalue().strip(), line)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            jobs.main(["verify-batches", str(self.run), "--adjudicate"])
+        self.assertEqual(out.getvalue().strip(), "0 new adjudicator jobs: no refuted load-bearing row awaits one")
 
     def test_rows_numbers_are_built_on_and_red_team_check_rows_are_load_bearing(self):
         # Task 23: the headline size's two shares sat under an optional item and were never verified; neither were
@@ -767,6 +815,17 @@ class VerifyBatchesTest(unittest.TestCase):
         (self.run / "coverage.json").write_text(json.dumps([]))
         claims = sorted(c for j in jobs.verify_batches(self.run) for c in self.claims(j)["claims"])
         self.assertEqual(claims, sorted([f"{gap}-001", f"{fix}-001"]))  # an optional item's ordinary row waits
+
+    # Task 10 review (I9): a campaign's capped gap jobs feed decisions or driver inputs (spec §5.5): their rows get verified
+    def test_rows_of_campaign_gap_jobs_are_load_bearing(self):
+        gap = jobs.new_job(self.run, "collect", {"question": "q", "key": "gap:P1.1.1:1", "items": ["K05"]})
+        with (self.run / "ledger.csv").open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["id", "job", "type", "quote_ok", "verification", "state"])
+            w.writerow([f"{gap}-001", gap, "FACT", "True", "unverified", "found"])
+        (self.run / "coverage.json").write_text(json.dumps([]))  # K05 is not mandatory
+        claims = [c for j in jobs.verify_batches(self.run) for c in self.claims(j)["claims"]]
+        self.assertEqual(claims, [f"{gap}-001"])
 
     # B F5: the origin lens supported 327 of 327 official API rows
     def test_official_api_rows_skip_the_origin_lens(self):

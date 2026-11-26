@@ -1,5 +1,6 @@
 """Jobs as files. A job is done only when its result validated and a done marker holds its spec hash."""
 import argparse
+import copy
 import csv
 import json
 import os
@@ -10,12 +11,18 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, claude_process, clean_captures, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
-                    run_dir, run_mutex, set_active, sha256_text, write_atomic)
+from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, append_jsonl, claude_process, clean_captures, is_internal, log_event, now_iso, owner_paused, parse_iso, plan_params, process_start, read_jsonl,
+                    ROLE_BY_TYPE, flags, model_map, own_specs, prior_jobs, prior_rows, resolve_model, run_dir, run_mutex, set_active, sha256_text,
+                    upgraded, write_atomic)
 from merge import SEVERITY
+import resolve
 
 LETTERS = {"collect": "c", "datapull": "d", "extract": "x", "verify": "v", "estimate": "e",
-           "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g", "pilotreview": "p"}
+           "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g", "pilotreview": "p",
+           # analysis campaign (references/analysis-campaign.md)
+           "tag": "t", "leaf": "l", "check": "h", "reduce": "u", "synth": "s", "integrate": "i",
+           "strategist": "o", "judge": "j", "reader": "q"}
+ANALYSIS_TYPES = ("tag", "leaf", "check", "reduce", "synth", "integrate", "strategist", "judge", "reader")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 TERMINAL = {"complete", "not_found", "blocked"}
 MAX_ATTEMPTS = 3
@@ -33,7 +40,13 @@ PROPOSAL_FIELDS = ("key", "question", "mode", "scope", "exclude", "langs", "hint
                    "quantity", "unit", "framing", "base")  # agent-written: never role, model, template, pilot or not_before
 VERDICTS = SEVERITY + ["unverified"]
 GRADE_KINDS = ("writing", "evidence", "analysis", "unfixable")
+FIRECRAWL_TYPES = ("collect", "estimate", "redteam", "verify")  # the web-tool roles
+FIRECRAWL_OFF_HINT = ("Firecrawl is off for this run: never call firecrawl_search or firecrawl_scrape and skip the "
+                      "firecrawl rungs (WebSearch, WebFetch and fetch.py only). A row whose route is firecrawl is dropped.")
 SEVERITIES = ("critical", "minor")
+# depth stage job modes (references/engine.md §4.1b): depth_cards.py checks their results
+DEPTH_MODES = ("consensus", "depth-rank", "predict-match", "thesis", "inherited", "reconcile", "extract", "calc",
+               "deepen-rows", "chain", "rederive", "depth-answer", "referee", "predict", "depth-redteam")
 
 
 def _dir(run):
@@ -57,6 +70,8 @@ def set_template(run, name, body):
     body = {k: v for k, v in body.items() if k not in ("name", "version")}
     if body.get("type") not in LETTERS:
         raise ValueError(f"a template needs a job type: one of {sorted(LETTERS)}")
+    if body["type"] in FIRECRAWL_TYPES and flags(run)["firecrawl"] == "off":  # P3: every edit keeps the off settings
+        body = firecrawl_off(run, body["type"], body)
     d = run_dir(run) / "templates"
     d.mkdir(parents=True, exist_ok=True)
     cur = template(run, name)
@@ -81,9 +96,12 @@ def set_template(run, name, body):
 
 
 def refresh(run):
-    """Move jobs made from an edited template to its current version: their spec hash changes, so they run again."""
-    out = []
+    """Move jobs made from an edited template to its current version: their spec hash changes, so they run again.
+    A deep carry's prior jobs keep their specs (and so their done or failed markers): they belong to the source run."""
+    out, skip = [], prior_jobs(run)
     for j in all_ids(run):
+        if j in skip:
+            continue
         p = _dir(run) / f"{j}.json"
         try:
             s = json.loads(p.read_text(encoding="utf-8"))
@@ -99,9 +117,80 @@ def refresh(run):
     return out
 
 
+def job_role(jtype, spec):
+    """The role card a job runs (engine/wave.js): the spec's `role`, else its type's."""
+    return spec["role"] if isinstance(spec.get("role"), str) and spec["role"] else ROLE_BY_TYPE.get(jtype)
+
+
+def firecrawl_off(run, jtype, spec):
+    """The spec (or template body) with FIRECRAWL_OFF_HINT in its hints and its budget's Firecrawl keys at 0 (its other
+    keys kept); a spec of a type with a DEFAULT_BUDGET and no budget of its own gets that default. A template instance
+    gets the off settings only on the hints or budget it overrides: the rest it reads from its template, which
+    set_template keeps off, so a template edit (a pilot review) still reaches every instance. The exception is a
+    template whose hints lack the off hint (written with Firecrawl on, e.g. carried from a source run): its instance
+    gets the template's hints and budget, with the off settings, stamped on itself."""
+    out, own = dict(spec), not spec.get("template")
+    tpl = None if own else template(run, spec["template"])
+    if tpl is not None and FIRECRAWL_OFF_HINT not in (tpl.get("hints") if isinstance(tpl.get("hints"), list) else []):
+        own = True  # the template is not off: never let the instance read its Firecrawl budget or its hints alone
+        for k in ("hints", "budget"):
+            if k not in out and k in tpl:
+                out[k] = copy.deepcopy(tpl[k])
+        spec = out
+    if isinstance(spec.get("budget"), dict):
+        out["budget"] = {**spec["budget"], "firecrawl_searches": 0, "firecrawl_scrapes": 0}
+    elif own and jtype in DEFAULT_BUDGET:
+        out["budget"] = {**DEFAULT_BUDGET[jtype], "firecrawl_searches": 0, "firecrawl_scrapes": 0}
+    if own or "hints" in spec:
+        hints = [h for h in spec["hints"] if isinstance(h, str)] if isinstance(spec.get("hints"), list) else []
+        out["hints"] = hints + ([] if FIRECRAWL_OFF_HINT in hints else [FIRECRAWL_OFF_HINT])
+    return out
+
+
+def drop_firecrawl_rows(run, jid):
+    """With Firecrawl off, move the rows of evidence/<jid>.jsonl whose route is firecrawl (or firecrawl-stealth) to
+    verification/<jid>.firecrawl-dropped.jsonl and log them; every other line is kept as it is. Returns their IDs."""
+    shard = run_dir(run) / "evidence" / f"{jid}.jsonl"
+    if flags(run)["firecrawl"] != "off" or not shard.exists():
+        return []
+    keep, dropped = [], []
+    for line in shard.read_text(encoding="utf-8").split("\n"):
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            keep.append(line)
+            continue
+        if isinstance(r, dict) and str(r.get("route") or "").lower().startswith("firecrawl"):
+            dropped.append(r)
+        else:
+            keep.append(line)
+    if dropped:
+        write_atomic(shard, "".join(f"{line}\n" for line in keep))
+        for r in dropped:
+            append_jsonl(run_dir(run) / "verification" / f"{jid}.firecrawl-dropped.jsonl", r)
+        log_event(run, "firecrawl", f"{jid}: Firecrawl is off for this run: dropped {' '.join(str(r.get('id')) for r in dropped)}")
+    return [r.get("id") for r in dropped]
+
+
+def job_with_key(run, key):
+    """The job of this run (never a deep carry's prior job) whose spec has `key`, or None. A spec that does not parse
+    (a broken hand edit) is skipped here: refresh and validate name it."""
+    if not (isinstance(key, str) and key):
+        return None
+    return next((j for j, s in own_specs(run, strict=False).items() if s.get("key") == key), None)
+
+
 def new_job(run, jtype, spec):
+    """Create a job and return its ID. In an upgraded run (common.upgraded) a spec whose `key` an existing job of this
+    run already has returns that job's ID instead (J1): a re-entered step never makes a second job."""
     d = _dir(run)
     d.mkdir(parents=True, exist_ok=True)
+    if upgraded(run) and (have := job_with_key(run, spec.get("key"))):
+        if _spec(run, have)["type"] != jtype:
+            raise ValueError(f"key {spec['key']!r} belongs to {have}, a {_spec(run, have)['type']} job, not {jtype}")
+        return have
     version = spec.get("template_version", 1)
     if spec.get("template"):
         tpl = template(run, spec["template"])
@@ -110,6 +199,16 @@ def new_job(run, jtype, spec):
         version = tpl["version"]
     if jtype == "gapfind":  # the state it plans from (stoprule.py rule a), always computed, never passed in
         spec = {**spec, "coverage_unmet": _unmet(run)}
+    fl = flags(run)
+    if jtype != "datapull" and model_map(fl) is not None:  # P2: every agent job carries an exact model ID
+        spec = {**spec, "model": resolve_model(fl, job_role(jtype, spec), spec.get("model"))}
+    if fl["firecrawl"] == "off" and jtype in FIRECRAWL_TYPES:  # P3: budget 0 and the hint on every web-tool job
+        spec = firecrawl_off(run, jtype, spec)
+    if jtype == "write" and fl.get("depth") == "v1":  # a skipped or unconsumed depth stage is in every write's fix_list
+        import depth  # here, not at the top: depth imports jobs
+        have = spec.get("fix_list") if isinstance(spec.get("fix_list"), list) else []
+        if add := [x for x in depth.fix_lines(run) if x not in have]:
+            spec = {**spec, "fix_list": have + add}
     letter = LETTERS[jtype]
     while True:
         n = max((int(p.stem[1:]) for p in d.glob(f"{letter}*.json") if re.fullmatch(rf"{letter}\d+", p.stem)), default=0) + 1
@@ -118,6 +217,8 @@ def new_job(run, jtype, spec):
         try:
             with (d / f"{jid}.json").open("x", encoding="utf-8") as f:  # O_EXCL: a parallel `new` took it -> next id
                 f.write(json.dumps(job, indent=2, ensure_ascii=False))
+            if jtype == "write":  # the run statistics its writer can cite; resolve.py checks [run:] against them
+                resolve.snapshot_stats(run, jid)
             return jid
         except FileExistsError:
             continue
@@ -267,6 +368,17 @@ def check_result(run, jid):
                 if gaps:
                     return (f"no verdict line for {', '.join(gaps[:10])}{' and more' if len(gaps) > 10 else ''}: write "
                             "one line per claim and lens (verdict unverified, with the reason, for a lens you could not apply)")
+            # a depth mode is checked by depth_cards under depth v1, or when the conductor gave the job a depth section
+            # (arm B of the pre-trial check runs deepen-rows with no Depth flag); depth_section is never agent-written
+            depth_mode = job.get("mode") in DEPTH_MODES and (flags(run).get("depth") == "v1"
+                                                             or isinstance(job.get("depth_section"), str))
+            if job["type"] in ANALYSIS_TYPES and not depth_mode:
+                import analysis_jobs  # here, not at the top: analysis_jobs imports model, which imports merge
+                if why := analysis_jobs.problem(run, job, res):
+                    return why
+        import depth_cards  # here, not at the top: depth_cards imports jobs (an import cycle)
+        if why := depth_cards.problem(run, job, res):
+            return why
     return ""
 
 
@@ -287,6 +399,7 @@ def validate(run, jid, count=True):
     if rp.stat().st_mtime_ns < (d / f"{jid}.json").stat().st_mtime_ns:  # written for an older spec
         rp.replace(d / f"{jid}.result.stale.json")
         return False, "no result yet"
+    drop_firecrawl_rows(run, jid)  # P3: only Firecrawl rows go; the job is judged on the rest
     reason = check_result(run, jid)
     h = spec_hash(run, jid)
     if not reason:
@@ -331,11 +444,14 @@ def has_result(run, jid):
 
 def launchable(run, now=None):
     """What the next wave may run: pending jobs an agent runs (not datapull), with no result waiting for
-    validation, past their not_before time, and not held back by an unfinished template pilot."""
+    validation, past their not_before time, and not held back by an unfinished template pilot. A deep carry's prior
+    jobs are never launched (nor hold anything back): they ran in the source run, so a carried template's new
+    instances run their own pilot and review."""
     run = run_dir(run)
     now = now or datetime.now(timezone.utc)
-    pend = pending(run)
-    specs = {j: _spec(run, j) for j in all_ids(run)}
+    skip = prior_jobs(run)
+    pend = [j for j in pending(run) if j not in skip]
+    specs = own_specs(run)  # pilots and reviews are grouped from this run's jobs only
     ready = []
     for j in pend:
         nb = parse_iso(specs[j].get("not_before")) if specs[j].get("not_before") else None
@@ -369,6 +485,31 @@ def launchable(run, now=None):
         t = specs[j]["type"]
         if (t in ("write", "grade") and others) or (t == "grade" and writing):
             held.add(j)
+    if (run / "depth" / "void.json").exists():  # a void depth question never ships a memo (blueprint R2)
+        held |= {j for j in ready if specs[j]["type"] in ("write", "grade")}
+    writers = {j for j in ready if specs[j]["type"] in ("write", "grade")}
+    if writers and flags(run).get("depth") == "v1":
+        import depth  # nor before the depth stage settled (depth.write_hold); a trial below a quorum is voided there
+        if depth.write_hold(run):
+            held |= writers
+        lines = depth.fix_lines(run)  # a state reached after new_job (not consumed): in the fix_list before launch
+        for j in sorted(writers):
+            have = specs[j].get("fix_list") if isinstance(specs[j].get("fix_list"), list) else []
+            if specs[j]["type"] == "write" and (add := [x for x in lines if x not in have]):
+                p = _dir(run) / f"{j}.json"
+                s = json.loads(p.read_text(encoding="utf-8"))
+                s["fix_list"] = have + add
+                write_atomic(p, json.dumps(s, indent=2, ensure_ascii=False))
+                log_event(run, "depth", f"{j}: fix_list gets {'; '.join(add)}")
+    for j in ready:
+        if specs[j]["type"] == "verify" and specs[j].get("local"):
+            held.add(j)  # a local verify job (internal rows) is completed only by intake.py check, never launched
+    # analysis campaign: a job waits for every job its spec lists in `after` that is still pending (done or failed
+    # ones no longer hold it: a failed leaf is a gap its reducer discloses)
+    pend_set = set(pend)
+    for j in ready:
+        if any(a in pend_set for a in specs[j].get("after") or []):
+            held.add(j)
     # planner jobs first: the room fit trims to goes to the gap-finder and pilot reviews before collect jobs
     launch = sorted((j for j in ready if j not in held), key=lambda j: j[0] not in "pf")
     return {"launch": launch, "held": [j for j in ready if j in held], "needs_review": review}
@@ -387,6 +528,23 @@ def over_budget(run, jid):
     return f"{jid}: {', '.join(over)}" if over else ""
 
 
+def estimate_proposal(p):
+    """An estimate proposal in the estimator spec's own shape (engine.md §3 step 3), which gap-finders write: `items`
+    (a list, or one ID) in place of `serves` becomes serves (its first ID) and `more_items` (the rest, which admit
+    keeps in the job's items), and a missing question is made from the quantity and framing."""
+    p = dict(p)
+    items = [p["items"]] if isinstance(p.get("items"), str) else p.get("items")
+    if p.get("serves") is None and isinstance(items, list) and items and isinstance(items[0], str):
+        p["serves"] = items[0]
+    if isinstance(items, list):
+        p["more_items"] = list(dict.fromkeys(i for i in items if i != p.get("serves")))
+    if not (isinstance(p.get("question"), str) and p["question"].strip()) and isinstance(p.get("quantity"), str) \
+            and p["quantity"].strip():
+        framing = f" ({p['framing']} framing)" if isinstance(p.get("framing"), str) and p["framing"].strip() else ""
+        p["question"] = f"Estimate {p['quantity'].strip()}{framing}"
+    return p
+
+
 def admit(run, fid, accept):
     """Create jobs from the proposals of gap-finder job `fid` that the conductor accepted ("all", or a set of
     1-based numbers). Code checks each one, drops duplicates by ownership key, and clamps the round to the tier."""
@@ -400,7 +558,7 @@ def admit(run, fid, accept):
         items = {i["id"] for i in json.loads((run / "checklist.json").read_text(encoding="utf-8"))}
     except (OSError, ValueError):
         items = set()
-    specs = [_spec(run, j) for j in all_ids(run)]
+    specs = list(own_specs(run).values())  # a deep carry's prior keys are the source run's: never taken here
     keys = {s.get("key") for s in specs if s.get("key")}
     # the cap is per gap-finder: what it already admitted counts, so a second call can't admit the deferred ones
     cap = ADMIT_CAP.get(plan_params(run)["tier"], min(ADMIT_CAP.values())) - sum(s.get("proposed_by") == fid for s in specs)
@@ -409,11 +567,14 @@ def admit(run, fid, accept):
         if accept != "all" and n not in accept:
             out["rejected"].append(n)
             continue
+        if p.get("type") == "estimate":
+            p = estimate_proposal(p)
         jtype, serves, key = p.get("type", "collect"), p.get("serves"), p.get("key")
         bad = ([] if jtype in ADMIT_TYPES else [f"type {jtype!r} is not one of {ADMIT_TYPES}"]) + \
               ([] if isinstance(key, str) and key.strip() else ["no ownership key"]) + \
               ([] if isinstance(serves, str) and (serves == "brief" or serves in items) else [f"serves {serves!r} is neither a checklist item nor 'brief'"]) + \
-              ([] if isinstance(p.get("question"), str) and p["question"].strip() else ["no question"])
+              ([] if isinstance(p.get("question"), str) and p["question"].strip() else ["no question"]) + \
+              [f"items {i!r} is not a checklist item" for i in p.get("more_items") or [] if i not in items]
         if bad:
             out["invalid"].append(f"{n}: {'; '.join(bad)}")
         elif key in keys:
@@ -422,7 +583,8 @@ def admit(run, fid, accept):
             out["deferred"].append(n)
         else:
             spec = {k: p[k] for k in PROPOSAL_FIELDS if k in p}
-            spec.update(items=[] if serves == "brief" else [serves], proposed_by=fid, budget=dict(DEFAULT_BUDGET[jtype]))
+            spec.update(items=([] if serves == "brief" else [serves]) + (p.get("more_items") or []), proposed_by=fid,
+                        budget=dict(DEFAULT_BUDGET[jtype]))
             out["created"].append(new_job(run, jtype, spec))
             keys.add(key)
     log_event(run, "admit", f"{fid}: created {' '.join(out['created']) or 'none'}; rejected {out['rejected']}; "
@@ -430,18 +592,40 @@ def admit(run, fid, accept):
     return out
 
 
+# keys whose jobs' rows are load-bearing: red-team, analyst-gap, fix and campaign gap checks, and, under `depth: v1`
+# only, the depth stage's screens, second sweeps, local-note URLs and assumption flags (implied cards' screens are
+# screen: jobs too); a run with no Depth flag keeps the baseline's four
+BASE_CHECK_PREFIXES = ("redteam:", "analyst:", "fix:", "gap:")
+CHECK_PREFIXES = BASE_CHECK_PREFIXES + ("screen:", "sweep2:", "local:", "flag:")
+
+
 def built_on(run, led):
     """Evidence rows numbers stand on, wherever their item: every input of an INFERENCE row (calc or estimate; an
     INFERENCE input is itself walked, as it is a ledger row too) and every analysis/model.json input. Plus every row
-    of a red-team check, analyst-gap or fix job (key "redteam:...", "analyst:..." or "fix:..."), which the analysis or
-    the memo asked for."""
-    ids = [i for r in led.values() if r.get("type") == "INFERENCE" for i in (r.get("inputs") or "").split(",") if i]
+    of a red-team check, analyst-gap, fix or campaign gap job (key "redteam:...", "analyst:...", "fix:..." or "gap:..."),
+    which the analysis or the memo asked for, and under depth v1 of the depth stage's own checks (CHECK_PREFIXES). In a
+    deep carry, prior calc rows and prior check jobs are no roots: a prior row is load-bearing only when a new number
+    stands on it or the conductor passes it as `extra`."""
+    prows, pjobs = prior_rows(run), prior_jobs(run)  # a deep carry's own numbers and checks are not this run's
+    prefixes = CHECK_PREFIXES if flags(run).get("depth") == "v1" else BASE_CHECK_PREFIXES
+    ids = [i for rid, r in led.items() if r.get("type") == "INFERENCE" and rid not in prows
+           for i in (r.get("inputs") or "").split(",") if i]
+    if prows:  # a new number built on a prior calc row stands on that row's inputs too
+        k, have = 0, set(ids)
+        while k < len(ids):
+            r = led.get(ids[k]) or {}
+            if ids[k] in prows and r.get("type") == "INFERENCE":
+                more = [i for i in (r.get("inputs") or "").split(",") if i and i not in have]
+                ids += more
+                have |= set(more)
+            k += 1
     try:
         model = json.loads((run / "analysis" / "model.json").read_text(encoding="utf-8"))
         ids += [x["id"] for x in model.get("inputs") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)]
     except (OSError, ValueError, AttributeError):
         pass
-    checks = {j for j in all_ids(run) if str(_spec(run, j).get("key") or "").startswith(("redteam:", "analyst:", "fix:"))}
+    checks = {j for j in all_ids(run) if j not in pjobs
+              and str(_spec(run, j).get("key") or "").startswith(prefixes)}
     ids += [rid for rid, r in led.items() if r.get("job") in checks]
     return [i for i in dict.fromkeys(ids) if (led.get(i) or {}).get("type") != "INFERENCE"
             and (led.get(i) or {}).get("state", "found") == "found"]  # a lookup that found nothing has no claim
@@ -449,8 +633,12 @@ def built_on(run, led):
 
 def verify_history(run, adjudicate=False):
     """(sent, misses): the claims some verify job (adjudicate: adjudicator job) holds or held, and for each claim how
-    many such jobs failed, ended blocked, or (adjudicators) finished without ruling on it."""
-    seen, misses = set(), {}
+    many such jobs failed, ended blocked, or (adjudicators) finished without ruling on it. A deep carry's prior verify
+    job that failed or ended blocked (prior.deepen fails the ones still pending) is no miss of this run: its claims can
+    still be batched, so a cited prior row (prior.py cited, then verify-batches --ids) is never blocked by the carry.
+    A prior adjudicator that finished but abstained still counts, so an adjudication the source run closed stays
+    closed."""
+    seen, misses, prior = set(), {}, prior_jobs(run)
     for j in all_ids(run):
         s = _spec(run, j)
         if s.get("type", "verify") != "verify" or ("adjudicate" in (s.get("lenses") or [])) != adjudicate:
@@ -462,7 +650,8 @@ def verify_history(run, adjudicate=False):
                   if isinstance(v, dict) and v.get("verdict") in SEVERITY} if adjudicate and res is not None else None)
         for c in s.get("claims") or []:
             if missed or (ruled is not None and c not in ruled):
-                misses[c] = misses.get(c, 0) + 1
+                if not (missed and j in prior):
+                    misses[c] = misses.get(c, 0) + 1
             else:
                 seen.add(c)
     return seen, misses
@@ -510,6 +699,8 @@ def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
         r = led.get(rid)
         if not r or rid in seen or r.get("type") == "INFERENCE" or r.get("quote_ok") == "False":
             return False
+        if is_internal(r.get("url")):
+            return False  # internal rows never reach a web verifier: only intake.py check verifies them
         return r.get("verification") in ("unsupported", "contradicted") if adjudicate else True
 
     # coverage lists a refuted row under `contradicted`, not `rows` (it supports nothing): it is still load-bearing
@@ -543,9 +734,29 @@ def verify_batches(run, extra=(), adjudicate=False, size=VERIFY_SIZE):
     return made
 
 
+def nothing_to_verify(run, ids, adjudicate=False):
+    """What verify-batches prints when it made no job, so the step leaves a trace."""
+    if adjudicate:
+        return "0 new adjudicator jobs: no refuted load-bearing row awaits one"
+    if not ids:
+        return "0 new verify jobs: every load-bearing row already has a verifier"
+    ids = list(dict.fromkeys(ids))
+    have = sum(i in verify_history(run_dir(run))[0] for i in ids)
+    if have == len(ids):
+        return f"0 new verify jobs: all {len(ids)} IDs already verified"
+    return (f"0 new verify jobs: {have} of {len(ids)} IDs already verified; the others are not verifiable rows "
+            "(unknown, INFERENCE, quote not ok, internal, or left after two failed verify jobs)")
+
+
 def summary(run):
-    out = {"total": 0, "done": 0, "failed": 0, "pending": 0, "by_type": {}}
+    """Counts of this run's jobs by state and type. A deep carry's prior jobs are not counted: `prior` says how many
+    there are (that key only in a deep carry)."""
+    out, skip = {"total": 0, "done": 0, "failed": 0, "pending": 0, "by_type": {}}, prior_jobs(run)
+    if skip:
+        out["prior"] = len(skip & set(all_ids(run)))
     for j in all_ids(run):
+        if j in skip:
+            continue
         t = json.loads((_dir(run) / f"{j}.json").read_text(encoding="utf-8"))["type"]
         s = "done" if is_done(run, j) else "failed" if is_failed(run, j) else "pending"
         out["total"] += 1
@@ -679,7 +890,7 @@ def main(argv=None):
         except (ValueError, OSError) as e:
             sys.exit(f"error: {e}")
     elif a.cmd == "verify-batches":
-        print("\n".join(verify_batches(a.run, a.ids, a.adjudicate, a.size)))
+        print("\n".join(verify_batches(a.run, a.ids, a.adjudicate, a.size)) or nothing_to_verify(a.run, a.ids, a.adjudicate))
     elif a.cmd == "launchable":
         print(json.dumps(launchable(a.run), indent=2))
     elif a.cmd in ("lock", "unlock"):

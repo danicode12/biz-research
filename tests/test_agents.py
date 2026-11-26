@@ -76,5 +76,39 @@ class AgentsTest(unittest.TestCase):
             self.assertIn("never `sed`", text, card.name)
             self.assertIn("RUN/searchlog/tmp-<job>/", text, card.name)
 
+    def test_analysis_campaign_cards_exist_and_have_no_web_tools(self):
+        for name in ("tagger", "leaf-analyst", "card-checker", "reducer", "synthesizer", "integrator", "strategist",
+                     "judge", "reader"):
+            text = (AGENTS / f"{name}.md").read_text()
+            tools = re.search(r"^tools: (.+)$", text, re.M).group(1)
+            for web in ("WebSearch", "WebFetch", "firecrawl"):
+                self.assertNotIn(web, tools, f"{name}.md must not have web tools (internal data)")
+            self.assertIn("result.json", text)
+
+    def test_card_contract_fixes_from_the_task_9_review(self):
+        read = lambda n: (AGENTS / f"{n}.md").read_text()
+        self.assertIn("pillar lowercased", read("leaf-analyst"))  # cards.card_problem refuses "P1_margin"
+        for name in ("synthesizer", "integrator"):
+            self.assertIn("fix_list", read(name), name)  # the model gate reruns them with a fix_list
+        synth = read("synthesizer")
+        self.assertNotIn("<p>", synth)
+        self.assertNotIn(".venv/bin/python -c", synth)
+        decision = read("writer").split("## Decision shape", 1)[1]
+        self.assertIn("resolve.py", decision)
+        self.assertIn("decision.md", decision)
+        self.assertIn("--brief", decision)
+
+    def test_card_fixes_from_the_task_10_review(self):  # I4, I5: confidential red team; fix_list and watch are read
+        read = lambda n: (AGENTS / f"{n}.md").read_text()
+        red = read("red-teamer")
+        for must in ("`strategy`", "`brief`", "`RUN/ledger.csv`", "brief not public", "\"routes\""):
+            self.assertIn(must, red)
+        self.assertIn("Never open", red.split("`strategy`", 1)[1].split("ledger.csv", 1)[0])
+        self.assertIn("fix_list", read("leaf-analyst"))
+        self.assertIn("`watch`", read("card-checker"))
+        self.assertIn("pass: false", read("reducer"))
+        for name in ("researcher", "estimator", "red-teamer", "verifier"):
+            self.assertIn("hints", read(name), name)
+
 if __name__ == "__main__":
     unittest.main()

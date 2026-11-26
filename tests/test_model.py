@@ -253,5 +253,43 @@ class ModelBuildTest(unittest.TestCase):
             again = self.build(run, {"inputs": [{"name": "est", "value": 90, "id": "c01-003"}], "outputs": [{"name": "total", "formula": "=est"}]})
             self.assertNotEqual(first["outputs"]["total"]["id"], again["outputs"]["total"]["id"])
 
+class ModulesTest(unittest.TestCase):
+    def _mods(self, d, files):
+        folder = Path(d) / "model"
+        folder.mkdir()
+        for name, spec in files.items():
+            (folder / f"{name}.json").write_text(json.dumps(spec))
+        return folder
+
+    def test_modules_merge_into_one_spec_with_prefixed_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = self._mods(d, {
+                "p1": {"inputs": [{"name": "p1_a", "label": "a", "value": 2, "unit": "x", "judgment": "test"}],
+                       "outputs": [{"name": "p1_b", "label": "b", "formula": "=p1_a+1", "unit": "x", "claim": "b"}]},
+                "core": {"outputs": [{"name": "total", "label": "t", "formula": "=p1_b*p1_a", "unit": "x", "claim": "t"}],
+                         "checks": [{"label": "positive", "formula": "=total>0"}]}})
+            spec, problems = model.load_modules(folder)
+            self.assertEqual(problems, [])
+            self.assertEqual([e["name"] for e in spec["outputs"]], ["total", "p1_b"])  # files in name order: core, p1
+            run = Path(d) / "run"
+            run.mkdir()
+            self.assertEqual(model.check_spec(run, spec), [])
+
+    def test_a_module_name_without_its_prefix_or_a_duplicate_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = self._mods(d, {
+                "p1": {"inputs": [{"name": "margin", "label": "m", "value": 1, "unit": "x", "judgment": "t"}]},
+                "p2": {"inputs": [{"name": "p2_x", "label": "x", "value": 1, "unit": "x", "judgment": "t"}]},
+                "core": {"inputs": [{"name": "p2_x", "label": "dup", "value": 1, "unit": "x", "judgment": "t"}],
+                         "outputs": [{"name": "o", "label": "o", "formula": "=p2_x", "unit": "x", "claim": "o"}]}})
+            spec, problems = model.load_modules(folder)
+            self.assertTrue(any("p1.json" in p and "margin" in p for p in problems), problems)
+            run = Path(d) / "run"
+            run.mkdir()
+            self.assertIn("duplicate name p2_x", model.check_spec(run, spec))
+            res = model.build(run, modules=folder)  # refused before any workbook is built
+            self.assertFalse(res["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

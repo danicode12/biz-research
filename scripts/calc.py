@@ -76,7 +76,13 @@ def row_value(run, rid):
 
 AGG = {"median": statistics.median, "mean": statistics.fmean, "min": min, "max": max,
        # an ensemble of 5+ estimates drops its lowest and highest
-       "trimmed_mean": lambda xs: statistics.fmean(sorted(xs)[1:-1] if len(xs) >= 5 else xs)}
+       "trimmed_mean": lambda xs: statistics.fmean(sorted(xs)[1:-1] if len(xs) >= 5 else xs),
+       "count": len}  # the number of input rows (a tally: how many independent reporters), whatever their values
+
+
+def input_name(i):
+    """The name an expression gives input i (0-based): a, b, ... z for the first 26, then x27, x28, ... (its position)."""
+    return chr(ord("a") + i) if i < 26 else f"x{i + 1}"
 
 
 def _record(run, inputs, value, method, claim, unit):
@@ -85,7 +91,8 @@ def _record(run, inputs, value, method, claim, unit):
 
 
 def _usable(run, inputs):
-    bad = [i for i in inputs if unusable(load_ledger(run), i)]
+    led, memo = load_ledger(run), {}
+    bad = [i for i in inputs if unusable(led, i, memo=memo)]
     if bad:
         raise ValueError(f"inputs {bad} are unusable (rejected by merge or refuted by a verifier)")
 
@@ -94,8 +101,8 @@ def calc(run, inputs, expr, claim, unit=None, mixed_units=None):
     """mixed_units: why a + or - across units is right (recorded in the method); without it such an expression is refused."""
     run = run_dir(run)
     _usable(run, inputs)
-    names = {chr(ord("a") + i): row_value(run, rid) for i, rid in enumerate(inputs)}
-    clash = unit_clash(expr, {chr(ord("a") + i): _unit(run, rid) for i, rid in enumerate(inputs)})
+    names = {input_name(i): row_value(run, rid) for i, rid in enumerate(inputs)}
+    clash = unit_clash(expr, {input_name(i): unit_key(_unit(run, rid)) for i, rid in enumerate(inputs)})
     if clash and not mixed_units:
         raise ValueError(f"units differ: {clash}. Convert one side first (its own calc row, e.g. times a rate), or, "
                          "if they truly add, run again with --mixed-units '<why>'")
@@ -114,6 +121,13 @@ def _row(run, rid):
 
 def _unit(run, rid):
     return str(_row(run, rid).get("unit") or "").strip().lower()
+
+
+def unit_key(u):
+    """A unit for comparison: lowercase, one space between words, a trailing plural s dropped ("USD  millions" and
+    "usd million" are one unit; "usd thousand" is another). Only for comparing: rows keep the unit as written."""
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+                    for w in str(u or "").lower().split())
 
 
 def base_rows(run, rid, seen=()):
@@ -143,30 +157,50 @@ def shared_base(run, inputs):
     return ", ".join(f"{s} ({n[s]} of {len(inputs)})" for s in shared) or "none"
 
 
+def count(run, inputs, claim, unit=None):
+    """--agg count: the number of input rows (at least 1, each named once, each a found, usable row), whatever their
+    values or units. Its method names the rows and the sources they share, as an ensemble's does."""
+    if not inputs or len(set(inputs)) < len(inputs):
+        raise ValueError("a count needs at least 1 input, each named once")
+    for rid in inputs:
+        r = _row(run, rid)
+        if not r:
+            raise KeyError(f"{rid} not found")
+        if r.get("state") in ("not_found", "blocked", "error"):
+            raise ValueError(f"{rid} is {r.get('state')!r}: only found rows are counted")
+    _usable(run, inputs)
+    method = f"count of {len(inputs)} rows: {', '.join(inputs)}; shared sources: {shared_base(run, inputs)}"
+    return _record(run, inputs, len(inputs), method, claim, unit or "rows"), len(inputs)
+
+
 def aggregate(run, inputs, how, claim, unit=None):
     """Combine an ensemble of estimates (or any like quantities) in code: median, mean, trimmed_mean, min, max.
-    The inputs are at least 2 distinct rows in one unit."""
+    The inputs are at least 2 distinct rows in one unit. count tallies its input rows instead (count)."""
     run = run_dir(run)
+    if how == "count":
+        return count(run, inputs, claim, unit)
     if len(inputs) < 2 or len(set(inputs)) < len(inputs):
         raise ValueError("an aggregate needs at least 2 inputs, each named once")
-    units = {_unit(run, rid) for rid in inputs}
-    if len(units) > 1:
-        raise ValueError(f"the inputs are in different units {sorted(units)}: convert them with --expr first")
+    written = [_unit(run, rid) for rid in inputs]
+    if len({unit_key(u) for u in written}) > 1:
+        raise ValueError(f"the inputs are in different units {sorted(set(written))}: convert them with --expr first")
     _usable(run, inputs)
     vals = [row_value(run, rid) for rid in inputs]
     value = AGG[how](vals)
     method = (f"{how} of {len(vals)}: " + ", ".join(f"{i}={v}" for i, v in zip(inputs, vals))
               + f"; shared sources: {shared_base(run, inputs)}")
-    return _record(run, inputs, value, method, claim, unit or next(iter(units)) or None), value
+    return _record(run, inputs, value, method, claim, unit or written[0] or None), value
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("run")
-    ap.add_argument("--inputs", required=True, help="comma-separated evidence IDs, bound to a, b, c... in order")
+    ap.add_argument("--inputs", required=True,
+                    help="comma-separated evidence IDs, bound to a, b, c... z in order, then x27, x28...")
     how = ap.add_mutually_exclusive_group(required=True)
-    how.add_argument("--expr", help="arithmetic over a, b, c... (the inputs in order)")
-    how.add_argument("--agg", choices=sorted(AGG), help="combine the inputs, e.g. the median of an estimate ensemble")
+    how.add_argument("--expr", help="arithmetic over a, b, c... z, x27... (the inputs in order)")
+    how.add_argument("--agg", choices=sorted(AGG), help="combine the inputs, e.g. the median of an estimate ensemble; "
+                     "count: the number of input rows")
     ap.add_argument("--claim", required=True)
     ap.add_argument("--unit")
     ap.add_argument("--mixed-units", metavar="WHY",

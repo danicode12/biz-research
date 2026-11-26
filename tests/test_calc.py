@@ -93,6 +93,20 @@ class CalcTest(unittest.TestCase):
                 calc.aggregate(run, ["e01-001", "e03-001"], "median", "x")
             self.assertEqual(calc.aggregate(run, ["e01-001", "e02-001"], "mean", "x")[1], 11.0)
 
+    def test_aggregate_treats_plural_and_spacing_variants_of_a_unit_as_one_unit(self):
+        # Run 2026-11-10: an ensemble's framings wrote "usd million" and "USD millions" and --agg refused it
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            for i, (v, u) in enumerate(((10, "usd million"), (12, "USD  millions"), (14, "USD Million")), 1):
+                (run / "evidence" / f"e0{i}.jsonl").write_text(json.dumps({"id": f"e0{i}-001", "value": v, "unit": u}) + "\n")
+            self.assertEqual(calc.aggregate(run, ["e01-001", "e02-001", "e03-001"], "median", "x")[1], 12.0)
+            (run / "evidence" / "e04.jsonl").write_text(json.dumps({"id": "e04-001", "value": 1, "unit": "usd thousand"}) + "\n")
+            with self.assertRaisesRegex(ValueError, "different units"):  # a different scale is still a different unit
+                calc.aggregate(run, ["e01-001", "e04-001"], "median", "x")
+            self.assertEqual(calc.calc(run, ["e01-001", "e02-001"], "a+b", "sum")[1], 22.0)  # same unit in a sum
+            with self.assertRaisesRegex(ValueError, "units differ"):
+                calc.calc(run, ["e01-001", "e04-001"], "a+b", "sum")
+
 
     # B (known issue 5): calc-019 added a percentage to a dollar amount; --expr never checked units
     def test_a_sum_of_inputs_in_different_units_is_refused(self):
@@ -157,6 +171,48 @@ class CalcTest(unittest.TestCase):
                 (run / "evidence" / f"e0{i}.jsonl").write_text(json.dumps({"id": f"e0{i}-001", "value": v, "unit": "USD"}) + "\n")
             calc.aggregate(run, ["e01-001", "e02-001"], "median", "m")
             self.assertEqual(json.loads((run / "evidence" / "calc.jsonl").read_text().splitlines()[-1])["unit"], "usd")
+
+    def test_agg_count_tallies_its_input_rows(self):
+        # "how many independent reporters": a tally of rows, whatever their values or units
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            rows = [{"id": "c05-001", "value": 3, "unit": "%", "state": "found"},
+                    {"id": "c05-002", "value": "a plan", "unit": "", "state": "found"},
+                    {"id": "c05-003", "state": "found", "origin": "Reuters"}, {"id": "c05-004", "state": "blocked"}]
+            (run / "evidence" / "c05.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            ids = ["c05-001", "c05-002", "c05-003"]
+            self.assertEqual(calc.aggregate(run, ids, "count", "reporters")[1], 3)
+            row = json.loads((run / "evidence" / "calc.jsonl").read_text().splitlines()[-1])
+            self.assertEqual((row["value"], row["unit"], row["method"]),
+                             (3, "rows", "count of 3 rows: c05-001, c05-002, c05-003; shared sources: none"))
+            self.assertEqual(calc.aggregate(run, ["c05-003"], "count", "one reporter")[1], 1)  # one row is a count
+            with self.assertRaisesRegex(ValueError, "c05-004"):
+                calc.aggregate(run, ["c05-001", "c05-004"], "count", "x")  # only found rows are counted
+            with self.assertRaises(KeyError):
+                calc.aggregate(run, ["c05-001", "c05-009"], "count", "x")
+            with self.assertRaisesRegex(ValueError, "each named once"):
+                calc.aggregate(run, ["c05-001", "c05-001"], "count", "x")
+            (run / "ledger.csv").write_text("id,quote_ok,verification,inputs\nc05-001,True,contradicted,\n")
+            with self.assertRaisesRegex(ValueError, "unusable"):
+                calc.aggregate(run, ids, "count", "x")
+            (run / "ledger.csv").unlink()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                calc.main([str(run), "--inputs", ",".join(ids), "--agg", "count", "--claim", "n", "--unit", "reporters"])
+            self.assertEqual(json.loads(out.getvalue())["value"], 3)
+
+    def test_more_than_26_inputs_are_named_x27_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            rows = [{"id": f"c06-{i:03d}", "value": i} for i in range(1, 31)]
+            (run / "evidence" / "c06.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            ids = [r["id"] for r in rows]
+            self.assertEqual([calc.input_name(i) for i in (0, 25, 26, 29)], ["a", "z", "x27", "x30"])
+            self.assertEqual(calc.calc(run, ids, "a + z + x27 + x30", "sum")[1], 1 + 26 + 27 + 30)
+            method = json.loads((run / "evidence" / "calc.jsonl").read_text().splitlines()[-1])["method"]
+            self.assertTrue(method.startswith("a + z + x27 + x30 with a=1.0, b=2.0,") and method.endswith("x30=30.0"), method)
+            self.assertEqual(calc.aggregate(run, ids, "max", "max")[1], 30)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,6 +90,69 @@ class WaveRunTest(unittest.TestCase):
     def test_args_given_as_a_json_string_still_dispatch(self):
         self.assertEqual(run_wave(json.dumps(self.ARGS))["result"]["launched"], 7)
 
+    CAMPAIGN = ["tagger", "leaf-analyst", "card-checker", "reducer", "synthesizer", "integrator", "strategist", "judge",
+                "reader"]
+
+    def test_analysis_campaign_roles_dispatch_to_their_cards(self):
+        ids = ["t01", "l01", "h01", "u01", "s01", "i01", "o01", "j01", "q01"]
+        out = run_wave({**self.ARGS, "typed": self.CAMPAIGN, "jobs": [{"id": i} for i in ids]})
+        labels = sorted(c["opts"]["label"] for c in out["calls"])
+        self.assertEqual(labels, ["h01 card-checker", "i01 integrator", "j01 judge", "l01 leaf-analyst", "o01 strategist",
+                                  "q01 reader", "s01 synthesizer", "t01 tagger", "u01 reducer"])
+        self.assertEqual(out["result"]["skipped"], [])
+        self.assertTrue(all(c["opts"]["agentType"].startswith("biz-research:") for c in out["calls"]))
+
+    def test_an_untyped_campaign_role_is_never_launched(self):  # an untyped agent has web tools
+        out = run_wave({**self.ARGS, "typed": ["researcher"], "jobs": [{"id": "l01"}, {"id": "c01"}]})
+        self.assertEqual([c["opts"]["label"] for c in out["calls"]], ["c01 researcher"])
+        self.assertEqual(out["result"]["skipped"], ["l01"])
+        self.assertEqual(out["result"]["untyped"], {"l01": "untyped campaign role: needs biz-research:leaf-analyst"})
+        self.assertEqual(out["result"]["launched"], 1)
+        out = run_wave({**self.ARGS, "typed": ["leaf-analyst"], "jobs": [{"id": "l01"}]})
+        self.assertEqual(out["calls"][0]["opts"]["agentType"], "biz-research:leaf-analyst")
+
+
+    FIRECRAWL_OFF = ("**Firecrawl off.** Firecrawl is off in this run: never call `firecrawl_search` or "
+                     "`firecrawl_scrape`, whatever your spec, its template or your card say, and skip the firecrawl "
+                     "rungs of the access ladder (WebSearch, WebFetch and fetch.py only): a row whose `route` is "
+                     "firecrawl is dropped when your result is validated.")
+
+    def test_the_firecrawl_off_paragraph_is_appended_only_for_firecrawl_off(self):
+        base = "Read /s/agents/researcher.md and follow it exactly. Run: /p/research/r. Job: {}. Skill folder: /s."
+        off = run_wave({**self.ARGS, "jobs": [{"id": "c01", "firecrawl": "off"}, {"id": "c02", "firecrawl": "off"}]})
+        self.assertEqual([c["prompt"] for c in off["calls"]],
+                         [base.format(j) + "\n\n" + self.FIRECRAWL_OFF for j in ("c01", "c02")])
+        on = run_wave({**self.ARGS, "jobs": [{"id": "c01"}, {"id": "c02", "firecrawl": "on"}, {"id": "c03", "firecrawl": True}]})
+        self.assertEqual([c["prompt"] for c in on["calls"]], [base.format(j) for j in ("c01", "c02", "c03")])
+        self.assertEqual(off["calls"][0]["opts"], on["calls"][0]["opts"])
+
+    DEEP_CARRY = ("**Deep carry.** This run carries a source run's jobs and evidence. The jobs "
+                  "`RUN/local/prior-ids.json` lists under `jobs` are the source run's: whenever you find jobs by their "
+                  "spec (a grep of `RUN/jobs/*.json` for a `key`, an item or a template, such as the red-team check jobs "
+                  "or the jobs that serve a checklist item), skip those, whose keys and items are the source run's. "
+                  "Their rows stay in `RUN/ledger.csv` as prior evidence, with items prefixed `prior:`.")
+
+    def test_the_deep_carry_paragraph_is_appended_only_in_a_deep_carry(self):
+        base = "Read /s/agents/writer.md and follow it exactly. Run: /p/research/r. Job: w01. Skill folder: /s."
+        out = run_wave({**self.ARGS, "jobs": [{"id": "w01", "carry": "deep"}, {"id": "w02", "role": "writer",
+                                                                                "carry": "deep", "firecrawl": "off"}]})
+        self.assertEqual(out["calls"][0]["prompt"], base + "\n\n" + self.DEEP_CARRY)
+        self.assertEqual(out["calls"][1]["prompt"], base.replace("w01", "w02") + "\n\n" + self.FIRECRAWL_OFF + "\n\n"
+                         + self.DEEP_CARRY)
+        on = run_wave({**self.ARGS, "jobs": [{"id": "w01"}, {"id": "w02", "role": "writer", "carry": "plain"}]})
+        self.assertEqual([c["prompt"] for c in on["calls"]], [base, base.replace("w01", "w02")])
+
+    def test_exact_model_ids_reach_agent_as_aliases(self):  # final review I7: agent() takes sonnet|opus|haiku|fable
+        ids = {"c01": "claude-opus-5-5", "c02": "claude-sonnet-5-5", "c03": "claude-haiku-5-5",
+               "c04": "claude-fable-5-2", "c05": "opus", "c06": "sonnet", "c07": "some-other-model"}
+        out = run_wave({**self.ARGS, "jobs": [{"id": j, "model": m} for j, m in ids.items()] + [{"id": "c08"}]})
+        models = {c["opts"]["label"].split()[0]: c["opts"].get("model") for c in out["calls"]}
+        self.assertEqual(models, {"c01": "opus", "c02": "sonnet", "c03": "haiku", "c04": "fable", "c05": "opus",
+                                  "c06": "sonnet", "c07": "some-other-model", "c08": None})
+        from common import MODEL_IDS  # wave.js maps exactly the IDs common.py stamps
+        pairs = dict(re.findall(r"\['(claude-[a-z0-9-]+)', '([a-z]+)'\]", WAVE.read_text()))
+        self.assertEqual(pairs, {v: k for k, v in MODEL_IDS.items()})
+
 
 if __name__ == "__main__":
     unittest.main()

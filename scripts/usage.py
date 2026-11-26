@@ -123,6 +123,36 @@ def per_job_cost(run, window, estimate):
     return min(sum(p for p, _ in pairs) / sum(n for _, n in pairs) if pairs else estimate, MAX_COST)
 
 
+EFFORT_MIN_JOBS = 8  # finished jobs per effort level before a factor is reported (blueprint §6, P7)
+
+
+def effort_factor(run, window="five_hour"):
+    """Usage per finished job by effort level, from measured waves whose jobs all ran at one level (waves.jsonl
+    `efforts`; a wave without it ran at the session's default), and each level's factor against the default. A level
+    with fewer than EFFORT_MIN_JOBS finished jobs reports no factor. Mixed-level waves are not measured."""
+    launches, per = {}, {}
+    for r in read_jsonl(run_dir(run) / "waves.jsonl"):
+        if r.get("event") == "launch":
+            launches[r.get("wave")] = r
+        elif r.get("event") == "done" and r.get("wave") in launches:
+            lr = launches[r["wave"]]
+            levels = set((lr.get("efforts") or {}).values()) or {"default"}
+            a, b = (lr.get("usage") or {}).get(window), (r.get("usage") or {}).get(window)
+            n = finished(lr, r)
+            if len(levels) != 1 or not (a and b and n > 0) or cut_by_limit(lr, r):
+                continue
+            if _same_reset(a.get("resets_at"), b.get("resets_at")) and a["pct"] <= b["pct"]:
+                level = levels.pop()
+                rise, k = per.get(level, (0.0, 0))
+                per[level] = (rise + b["pct"] - a["pct"], k + n)
+    levels = {k: {"jobs": n, "per_job": round(rise / n, 4)} for k, (rise, n) in sorted(per.items())}
+    base = levels.get("default")
+    enough = lambda v: v["jobs"] >= EFFORT_MIN_JOBS  # noqa: E731
+    factor = {k: round(v["per_job"] / base["per_job"], 3) for k, v in levels.items()
+              if base and enough(base) and enough(v) and base["per_job"] > 0}
+    return {"window": window, "levels": levels, "factor": factor, "min_jobs": EFFORT_MIN_JOBS}
+
+
 def fit(run, now=None):
     """Choose the next wave: as many launchable jobs as fit under THRESHOLD in every window, or pause. After a wave
     a usage limit may have cut, at most max(1, the jobs that finished in it) (taper). Usage only delays jobs: the
@@ -224,7 +254,7 @@ def resume(run):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("fit", "show"):
+    for name in ("fit", "show", "effort-factor"):
         sub.add_parser(name).add_argument("run")
     p = sub.add_parser("pause")
     p.add_argument("run")
@@ -248,6 +278,8 @@ def main(argv=None):
                              f"sends 'continue biz-research {rec['run']}' then. Otherwise say it in any session after that time."}
     elif a.cmd == "resume":
         out = resume(a.run)
+    elif a.cmd == "effort-factor":
+        out = effort_factor(a.run)
     else:
         use, est = read_usage(a.run), plan_params(a.run)["usage_per_job"]
         out = {"windows": use, "per_job": {k: per_job_cost(a.run, k, est) for k in (use or {})}, "estimate": est,

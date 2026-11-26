@@ -1,5 +1,6 @@
 """Shared helpers for biz-research scripts. Python 3.10+ stdlib only."""
 import contextlib
+import copy
 import fcntl
 import hashlib
 import json
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -89,6 +91,11 @@ def norm(s):
     return re.sub(r"\s+", " ", s).strip().casefold()
 
 
+def is_internal(url):
+    """An internal-document row: its URL is on a `.invalid` host (intake.py), so no web tool may be sent it."""
+    return (urllib.parse.urlparse(url or "").hostname or "").endswith(".invalid")
+
+
 def parse_iso(s):
     """An aware UTC datetime from an ISO 8601 string ("Z" allowed), or None."""
     try:
@@ -122,12 +129,22 @@ def claude_process():
     return None
 
 
-def log_event(run, event, detail, next_step=None):
-    """Append one decision to RUN/log.jsonl. `next_step` is where a resumed conductor continues."""
+def log_event(run, event, detail, next_step=None, **fields):
+    """Append one decision to RUN/log.jsonl. `next_step` is where a resumed conductor continues. `fields` (a carry's
+    mode, an approval's plan flags) are added after them; with none, the line is exactly the baseline's."""
     entry = {"ts": now_iso(), "event": event, "detail": detail}
     if next_step:
         entry["next"] = next_step
+    entry.update(fields)
     append_jsonl(run_dir(run) / "log.jsonl", entry)
+
+
+def log_since_carry(run):
+    """RUN/log.jsonl from the latest `carry` line on (that line included), or the whole log when there is none. A
+    carried log holds the source run's approval and stage lines: they never count for the new run."""
+    entries = read_jsonl(run_dir(run) / "log.jsonl")
+    last = max((n for n, e in enumerate(entries) if isinstance(e, dict) and e.get("event") == "carry"), default=0)
+    return [e for e in entries[last:] if isinstance(e, dict)]
 
 
 def research_root(run):
@@ -199,7 +216,12 @@ def is_deliverable(c):
     """A checklist or coverage entry the grader judges, never met by evidence: K01, K02, or one PLAN.md tags [D]."""
     return c.get("kind") == "deliverable" or (c.get("item") or c.get("id")) in DELIVERABLE_ITEMS
 
-PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0}
+PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0, "carry": None, "gap_cap": 40}
+# The depth-stage plan flags (blueprint §0). plan.json has a key only when PLAN.md has its line (run_init.parse_flags),
+# so a baseline plan.json and plan_params() are unchanged; flags() reads them over these defaults.
+FLAG_DEFAULTS = {"depth": None, "models": None, "firecrawl": "on", "question_types": None, "weekly_windows": 6,
+                 "materiality": 25.0}
+FLAG_KEYS = tuple(FLAG_DEFAULTS)
 DEFAULT_WAVE_CAP = {"deep": 8, "campaign": 30}  # gap-finder rounds when PLAN.md sets none, so every engine run ends
 
 
@@ -213,3 +235,108 @@ def plan_params(run):
     p = p if isinstance(p, dict) else {}
     out = {k: p[k] if p.get(k) is not None else v for k, v in PLAN_DEFAULTS.items()}
     return {**out, "wave_cap": out["wave_cap"] or DEFAULT_WAVE_CAP.get(out["tier"])}
+
+
+def plan_flags(run):
+    """The depth-stage flags PLAN.md set (the FLAG_KEYS present in RUN/plan.json), else {}: the baseline has none."""
+    try:
+        p = json.loads((run_dir(run) / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: p[k] for k in FLAG_KEYS if isinstance(p, dict) and p.get(k) is not None}
+
+
+def flags(run):
+    """The depth-stage flags over FLAG_DEFAULTS: what every flag consumer reads."""
+    return {**FLAG_DEFAULTS, **plan_flags(run)}
+
+
+PRIOR_IDS = "local/prior-ids.json"  # run_init.py carry --deep: {"source", "carried", "rows": [...], "jobs": [...]}
+
+
+def prior_ids(run):
+    """RUN/local/prior-ids.json as a dict, or {} for a run that no deep carry made."""
+    try:
+        p = json.loads((run_dir(run) / PRIOR_IDS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return p if isinstance(p, dict) else {}
+
+
+def prior_rows(run):
+    """The evidence row IDs a deep carry brought in (set; empty for any other run)."""
+    return {r for r in prior_ids(run).get("rows") or [] if isinstance(r, str)}
+
+
+def prior_jobs(run):
+    """The job IDs a deep carry brought in (set; empty for any other run). Their specs are never edited (jobs.refresh
+    skips them), they are never launched or failed in the new run, and readers that look jobs up by item or key skip
+    them. prior.deepen fails a source job that was still pending, so every prior job is done or failed."""
+    return {j for j in prior_ids(run).get("jobs") or [] if isinstance(j, str)}
+
+
+def own_specs(run, strict=True):
+    """{job ID: spec} of this run's own jobs, in ID order: every RUN/jobs/<id>.json except a deep carry's prior jobs
+    (prior_jobs). Readers that match or group jobs by key, template or review use it (jobs.launchable's pilot hold,
+    jobs.admit's taken keys, jobs.job_with_key, resolve.unused_checks), so the source run's jobs never count as this
+    run's. strict: a spec that is not valid JSON raises ValueError; else it, and a spec that is not an object, is skipped."""
+    d, skip, out = run_dir(run) / "jobs", prior_jobs(run), {}
+    ids = sorted(p.stem for p in d.glob("*.json") if re.fullmatch(r"[a-z]\d+", p.stem)) if d.is_dir() else []
+    for j in ids:
+        if j in skip:
+            continue
+        try:
+            s = json.loads((d / f"{j}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if strict:
+                raise
+            continue
+        if strict or isinstance(s, dict):
+            out[j] = s
+    return out
+
+
+def upgraded(run):
+    """The run uses the depth-stage upgrade: PLAN.md set a flag line, or `run_init.py carry --deep` made it
+    (RUN/local/prior-ids.json). Upgrade-only behaviour (jobs.py new's key reuse) is off otherwise."""
+    return bool(plan_flags(run)) or (run_dir(run) / PRIOR_IDS).is_file()
+
+
+# Exact model IDs (blueprint §6). An alias in a spec or on the Models line resolves to its ID.
+MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
+             "fable": "claude-fable-5-2"}
+DEFAULT_MODEL_MAP = {"default": MODEL_IDS["opus"], "roles": {}, "fable_session": False}  # depth v1 with no Models line
+ROLE_BY_TYPE = {"collect": "researcher", "verify": "verifier", "write": "writer", "grade": "grader",
+                "gapfind": "gap-finder", "estimate": "estimator", "analyze": "analyst", "redteam": "red-teamer",
+                "pilotreview": "pilot-reviewer", "tag": "tagger", "leaf": "leaf-analyst", "check": "card-checker",
+                "reduce": "reducer", "synth": "synthesizer", "integrate": "integrator", "strategist": "strategist",
+                "judge": "judge", "reader": "reader"}  # engine/wave.js ROLES, by job type
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # the Workflow agent() effort option (P7); none: the session's
+
+
+def model_id(name):
+    """An exact model ID for an alias or an ID; None for anything else."""
+    if not isinstance(name, str):
+        return None
+    name = name.strip().lower()
+    return MODEL_IDS.get(name) or (name if name in MODEL_IDS.values() else None)
+
+
+def model_map(params):
+    """The run's model map from flags(): the Models line, else DEFAULT_MODEL_MAP under depth v1, else None
+    (the baseline: no job is stamped and no model is resolved)."""
+    if isinstance(params.get("models"), dict):
+        return copy.deepcopy(params["models"])
+    return copy.deepcopy(DEFAULT_MODEL_MAP) if params.get("depth") == "v1" else None
+
+
+def resolve_model(params, role, requested=None):
+    """The model a job runs on. With no model map: `requested` unchanged (the baseline). With one: an alias or ID in
+    `requested` resolves to its exact ID (an explicit model wins); otherwise the map's model for `role`, else its
+    default. A string that is no known model is returned as it is."""
+    m = model_map(params)
+    if m is None:
+        return requested
+    if isinstance(requested, str) and requested.strip():
+        return model_id(requested) or requested
+    return (m.get("roles") or {}).get(role) or m.get("default")

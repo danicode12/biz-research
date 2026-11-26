@@ -2,6 +2,7 @@ import csv
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -93,6 +94,14 @@ class ResolveTest(unittest.TestCase):
     def test_mismatched_number(self):
         r = check("There were 95 establishments [d01-001].")
         self.assertEqual([m["number"] for m in r["mismatched"]], ["95"])
+
+    def test_four_digit_calc_ids_resolve(self):
+        # Campaign run 2026-11-10: the model passed 1,000 calc rows, and every calc-1000+ ID was reported dangling
+        row = {"id": "calc-1234", "value": "8.17", "quote": "", "quote_ok": "True", "verification": "unverified",
+               "inputs": "d01-001", "state": "found", "unit": "USD million"}
+        r = check("2028 operating profit is $8.17M [calc-1234].", [row])
+        self.assertEqual(r["dangling"], [])
+        self.assertTrue(r["clean"], r)
 
     def test_malformed_ids_are_dangling(self):
         self.assertEqual(check("Firms grew [d01-0011].")["dangling"], ["d01-0011"])
@@ -215,6 +224,31 @@ class ResolveTest(unittest.TestCase):
             self.assertEqual(([m["number"] for m in r["mismatched"]], r["dangling"]), (["900"], ["run:searchez"]))
             self.assertEqual(resolve.resolve(run, memo, brief=True)["mismatched"], [])  # the brief may round
 
+    # Runs 2026-11-25 (4 runs): §4.3's verify wave after the draft moved run:verified_* and the Method came back mismatched
+    def test_run_statistics_resolve_against_the_latest_write_jobs_snapshot(self):
+        import jobs
+        with tempfile.TemporaryDirectory() as d:
+            run = ledger_run(d)
+            (run / "verification").mkdir()
+            ms = run / "verification" / "merge-summary.json"
+            ms.write_text(json.dumps({"rows": 1240, "verification": {"supported": 893}}))
+            memo = run / "memo.md"
+            memo.write_text("893 rows were supported [run:verified_supported].\n")
+            self.assertTrue(resolve.resolve(run, memo)["clean"])  # no write job yet: the live statistics
+            w = jobs.new_job(run, "write", {"deliverable": "memo.md"})
+            snap = json.loads((run / "verification" / f"stats-at-write-{w}.json").read_text())
+            self.assertEqual((snap["verified_supported"], snap["rows"]), (893, 1240))
+            ms.write_text(json.dumps({"rows": 1240, "verification": {"supported": 894}}))  # a verdict after the write
+            self.assertTrue(resolve.resolve(run, memo)["clean"], resolve.resolve(run, memo))  # still resolves
+            self.assertEqual(resolve.run_stats(run)["verified_supported"], 893)  # --stats shows what resolve checks
+            memo.write_text("900 rows were supported [run:verified_supported].\n")
+            self.assertEqual([m["number"] for m in resolve.resolve(run, memo)["mismatched"]], ["900"])  # wrong still fails
+            w2 = jobs.new_job(run, "write", {"deliverable": "memo.md"})  # a fix round snapshots again: the latest wins
+            self.assertEqual((w2, resolve.run_stats(run)["verified_supported"]), ("w02", 894))
+            (run / "verification" / f"stats-at-write-{w2}.json").unlink()  # no snapshot of the latest: live stats
+            ms.write_text(json.dumps({"rows": 1240, "verification": {"supported": 900}}))
+            self.assertTrue(resolve.resolve(run, memo)["clean"])
+
     # B F7: "about eight federal termite awards" passed resolve with no ID
     def test_spelled_out_quantities_need_a_citation(self):
         r = check("There were about eight federal termite awards.\n\n"
@@ -263,3 +297,48 @@ class ResolveTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _led(*rows):
+    return {r["id"]: {"quote_ok": "True", "state": "found", **r} for r in rows}
+
+
+class UnusableGraphTest(unittest.TestCase):
+    def test_a_cycle_of_calcs_is_unusable_both_ways(self):
+        led = _led({"id": "calc-001", "inputs": "calc-002"}, {"id": "calc-002", "inputs": "calc-001"})
+        self.assertEqual([resolve.unusable(led, i) for i in led], [True, True])
+
+    def test_a_diamond_is_unusable_only_through_a_bad_base(self):
+        rows = [{"id": "calc-001", "inputs": "c01-001"}, {"id": "calc-002", "inputs": "c01-001"},
+                {"id": "calc-003", "inputs": "calc-001,calc-002"}]
+        ok = _led({"id": "c01-001"}, *rows)
+        self.assertEqual([resolve.unusable(ok, i) for i in ok], [False] * 4)
+        bad = _led({"id": "c01-001", "verification": "contradicted"}, *rows)
+        self.assertEqual([resolve.unusable(bad, i) for i in bad], [True] * 4)
+
+    def test_a_found_nothing_input_breaks_the_calc_not_itself(self):
+        led = _led({"id": "c01-001", "state": "not_found"}, {"id": "calc-001", "inputs": "c01-001"})
+        self.assertEqual((resolve.unusable(led, "c01-001"), resolve.unusable(led, "calc-001")), (False, True))
+
+    def test_shared_memo_never_changes_an_answer(self):
+        led = _led({"id": "c01-001", "state": "blocked"}, {"id": "calc-001", "inputs": "calc-002"},
+                   {"id": "calc-002", "inputs": "calc-001"}, {"id": "calc-003", "inputs": "c01-001"},
+                   {"id": "c01-002"}, {"id": "calc-004", "inputs": "c01-002"})
+        memo = {}
+        self.assertEqual([resolve.unusable(led, i, memo=memo) for i in led],
+                         [resolve.unusable(led, i) for i in led])
+
+    def test_layered_calcs_are_linear_not_exponential(self):
+        # 40 layers x 2 rows, each resting on both rows of the layer below: 2^40 paths for a per-path walk
+        rows = [{"id": "c01-001"}, {"id": "c01-002"}]
+        for n in range(1, 41):
+            prev = [r["id"] for r in rows[-2:]]
+            rows += [{"id": f"calc-{2 * n - 1:03d}", "inputs": ",".join(prev)},
+                     {"id": f"calc-{2 * n:03d}", "inputs": ",".join(prev)}]
+        led = _led(*rows)
+        t = time.perf_counter()
+        self.assertFalse(resolve.unusable(led, rows[-1]["id"]))
+        self.assertLess(time.perf_counter() - t, 1.0)
+        t, memo = time.perf_counter(), {}
+        self.assertFalse(any(resolve.unusable(led, i, memo=memo) for i in led))
+        self.assertLess(time.perf_counter() - t, 1.0)

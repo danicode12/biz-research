@@ -8,7 +8,7 @@ import math
 import random
 
 import jobs
-from common import run_dir
+from common import is_internal, run_dir
 from ledger_add import add
 from merge import verdicts
 
@@ -19,13 +19,15 @@ BAD = ("unsupported", "contradicted")
 
 def population(run):
     """Found FACT and CLAIM rows whose quote matched their snapshot, that no verifier has checked, and that no other
-    verify job holds (load-bearing verification may still be running beside the audit)."""
+    verify job holds (load-bearing verification may still be running beside the audit). Internal rows (intake.py)
+    are never sampled: the audit's verifiers have web tools."""
     run = run_dir(run)
     held = {c for j in jobs.all_ids(run) if j.startswith("v") for s in [jobs._spec(run, j)] if not s.get("audit")
             for c in s.get("claims") or []}
     with (run / "ledger.csv").open(encoding="utf-8") as f:
         return [r for r in csv.DictReader(f) if r["state"] == "found" and r["type"] in ("FACT", "CLAIM")
-                and r["quote_ok"] == "True" and r["verification"] == "unverified" and r["id"] not in held]
+                and r["quote_ok"] == "True" and r["verification"] == "unverified" and r["id"] not in held
+                and not is_internal(r.get("url"))]
 
 
 def upper95(k, n):

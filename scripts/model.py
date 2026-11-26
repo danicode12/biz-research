@@ -57,7 +57,7 @@ def check_spec(run, spec):
                 names[n] = sec
     if not spec.get("outputs"):
         p.append("a model needs at least one output")
-    ledger = load_ledger(run)
+    ledger, memo = load_ledger(run), {}
     for e in spec.get("inputs") or []:
         n, rid, v = e.get("name"), e.get("id"), e.get("value")
         if not finite(v):
@@ -67,7 +67,7 @@ def check_spec(run, spec):
                 p.append(f"input {n}: id must be a string")
             elif rid not in ledger:
                 p.append(f"input {n}: {rid} is not in ledger.csv")
-            elif unusable(ledger, rid):
+            elif unusable(ledger, rid, memo=memo):
                 p.append(f"input {n}: {rid} is unusable (rejected by merge or refuted by a verifier)")
             else:
                 try:
@@ -127,8 +127,57 @@ def deps(spec, name):
     return sorted(ids), sorted(judged)
 
 
-def build(run, spec_path, out="deliverables/model.xlsx"):
+def module_problems(path):
+    """A pillar module's names start with its file stem and an underscore (p2.json: p2_...), so modules written by
+    different synthesizers never collide; core.json (the integrator's wiring) may use any name."""
+    path = Path(path)
+    try:
+        m = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"{path.name}: not readable JSON ({e})"]
+    if not isinstance(m, dict):
+        return [f"{path.name}: must be a JSON object"]
+    if path.stem == "core":
+        return []
+    bad = [f"{path.name}: {sec} must be a list" for sec in ("inputs", "workings", "outputs")
+           if m.get(sec) is not None and not isinstance(m[sec], list)]
+    return bad + [f"{path.name}: {sec} name {e.get('name')!r} must start with {path.stem}_"
+                  for sec in ("inputs", "workings", "outputs") if isinstance(m.get(sec), list) for e in m[sec]
+                  if isinstance(e, dict) and not str(e.get("name") or "").startswith(f"{path.stem}_")]
+
+
+def load_modules(folder):
+    """One model spec from every *.json module in folder (core.json and one per pillar), in file-name order.
+    check_spec still runs on the merged spec (duplicate names, formulas, evidence values)."""
+    folder = Path(folder)
+    files = sorted(folder.glob("*.json"))
+    if not files:
+        return {s: [] for s in SECTIONS}, [f"no module files in {folder}"]
+    spec, problems = {s: [] for s in SECTIONS}, []
+    for f in files:
+        problems += module_problems(f)
+        try:
+            m = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for sec in SECTIONS:
+            items = m.get(sec) or [] if isinstance(m, dict) else []
+            if isinstance(items, list):
+                spec[sec] += items
+            else:
+                problems.append(f"{f.name}: {sec} must be a list")
+    return spec, problems
+
+
+def build(run, spec_path=None, out="deliverables/model.xlsx", modules=None):
     run = run_dir(run)
+    if modules:
+        merged, problems = load_modules(modules)
+        if problems:
+            return {"ok": False, "problems": problems}
+        spec_path = run / "analysis" / "model.json"  # the merged spec, kept for traceability
+        spec_path.parent.mkdir(parents=True, exist_ok=True)
+        spec_path.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
     merge(run)  # calc rows made since the last merge (the ensemble's, the analyst's own) are in ledger.csv only after it
     path = (run / out).resolve()
@@ -214,11 +263,14 @@ def build(run, spec_path, out="deliverables/model.xlsx"):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("run")
-    ap.add_argument("spec", help="the model spec, e.g. RUN/analysis/model.json")
+    ap.add_argument("spec", nargs="?", help="the model spec, e.g. RUN/analysis/model.json")
+    ap.add_argument("--modules", help="a folder of module specs (core.json, p1.json, ...) to merge and build")
     ap.add_argument("--out", default="deliverables/model.xlsx", help="path relative to RUN")
     a = ap.parse_args(argv)
+    if not a.spec and not a.modules:
+        ap.error("give a spec or --modules")
     try:
-        res = build(a.run, a.spec, a.out)
+        res = build(a.run, a.spec, a.out, a.modules)
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         res = {"ok": False, "problems": [str(e)]}
     print(json.dumps(res, indent=2, ensure_ascii=False))

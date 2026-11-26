@@ -42,12 +42,21 @@ class RunInitTest(unittest.TestCase):
 
     def test_parse_plan_engine_parameters(self):
         text = "**Tier:** Deep · **Estimated agents:** 40\n**Engine (Deep and Campaign only):** wave cap 6 · usage per job 0.8%"
-        self.assertEqual(run_init.parse_plan(text), {"tier": "deep", "wave_cap": 6, "usage_per_job": 0.8})
-        self.assertEqual(run_init.parse_plan("nothing"), {"tier": "quick", "wave_cap": None, "usage_per_job": None})
+        self.assertEqual(run_init.parse_plan(text), {"tier": "deep", "wave_cap": 6, "usage_per_job": 0.8, "carry": None, "gap_cap": 40})
+        self.assertEqual(run_init.parse_plan("nothing"), {"tier": "quick", "wave_cap": None, "usage_per_job": None,
+                                                          "carry": None, "gap_cap": 40})
         self.assertEqual(run_init.parse_plan("**Tier:** Deep")["wave_cap"], 8)  # the default cap, recorded in plan.json
         self.assertEqual(run_init.parse_plan("**Tier:** Campaign")["wave_cap"], 30)
         for cap in ("wave cap 12", "wave cap: 12", "wave cap — 12", "wave cap - 12"):  # a separator never drops the cap
             self.assertEqual(run_init.parse_plan(f"**Tier:** Campaign\n{cap} · usage per job 1%")["wave_cap"], 12, cap)
+
+    def test_plan_names_a_carry_run_and_a_gap_cap(self):
+        text = ("**Tier:** Campaign\n**Carry:** 2026-11-10-old-run\n"
+                "**Engine (Deep and Campaign only):** wave cap 10 · usage per job 1.0% · gap cap 25\n")
+        p = run_init.parse_plan(text)
+        self.assertEqual((p["carry"], p["gap_cap"]), ("2026-11-10-old-run", 25))
+        p = run_init.parse_plan("**Tier:** Deep\n")
+        self.assertEqual((p["carry"], p["gap_cap"]), (None, 40))
 
     def test_the_plan_template_leaves_the_cap_to_the_tier_default(self):
         # a pre-filled number would override Campaign's default of 30 rounds
@@ -56,6 +65,22 @@ class RunInitTest(unittest.TestCase):
             text = tpl.replace("**Tier:** Quick", f"**Tier:** {tier}")
             self.assertEqual(run_init.parse_plan(text)["wave_cap"], cap)
 
+    # Task 10 review (I1): GAP_CAP takes the first match, so the template's comment must not carry a number after it
+    def test_the_plan_template_leaves_the_gap_cap_to_the_engine_line(self):
+        tpl = (Path(run_init.__file__).resolve().parent.parent / "templates" / "PLAN.md").read_text()
+        text = tpl.replace("**Tier:** Quick", "**Tier:** Campaign")
+        self.assertEqual(run_init.parse_plan(text)["gap_cap"], 40)
+        self.assertIsNone(run_init.parse_plan(text)["carry"])  # the template only mentions **Carry:** in a comment
+        lines = text.splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith("**Engine"))
+        lines[i] += " · gap cap 25"
+        self.assertEqual(run_init.parse_plan("\n".join(lines))["gap_cap"], 25)
+
+    def test_plan_parameters_ignore_html_comments(self):
+        text = "<!-- e.g. **Carry:** some-run · gap cap 10 -->\n**Tier:** Campaign\n**Engine:** gap cap 25\n"
+        p = run_init.parse_plan(text)
+        self.assertEqual((p["carry"], p["gap_cap"]), (None, 25))
+
     def test_checklist_also_writes_plan_json(self):
         with tempfile.TemporaryDirectory() as d:
             run = run_init.new_run("x", root=f"{d}/research", day="2026-11-08")
@@ -63,7 +88,8 @@ class RunInitTest(unittest.TestCase):
             (run / "PLAN.md").write_text(plan)
             run_init.write_checklist(run)
             self.assertEqual(json.loads((run / "plan.json").read_text()),
-                             {"tier": "campaign", "wave_cap": 30, "usage_per_job": 1.0})  # the template leaves the cap blank
+                             {"tier": "campaign", "wave_cap": 30, "usage_per_job": 1.0,
+                              "carry": None, "gap_cap": 40})  # the template leaves the cap blank
 
 
     def test_new_run_marks_the_research_folder_for_the_mod(self):

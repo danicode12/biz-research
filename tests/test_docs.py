@@ -61,7 +61,7 @@ class DocsTest(unittest.TestCase):
             "references/engine.md": [
                 "act on it only if its `wave` is the wave STATUS shows in flight",  # C #52, A Task 20
                 "when both waves ran the same single job",  # A I4
-                "no `approval` line, the plan was never approved",  # C I1
+                "no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved",  # C I1
                 "fix it and run admit again",  # A M7
                 "one Deep or Campaign run per project",  # B M9
                 "is batched once more, then stays unverified",  # C I4
@@ -72,7 +72,7 @@ class DocsTest(unittest.TestCase):
                 "never fires before one gap-finder round has run",  # A M10
                 "and a collection wave after the latest admitted round",  # A re-review
                 "(Campaign: only on 2 of 3 votes)", "highest-numbered `RUN/jobs/f<NN>.json`"],  # C re-review
-            "SKILL.md": ["no `approval` line, the plan was never approved", "copy the template's `hints`"],  # C I1, C minor 9
+            "SKILL.md": ["no `approval` line (in a carried run: none after its `carry` line; the carried log holds the source run's approval), the plan was never approved", "copy the template's `hints`"],  # C I1, C minor 9
             "references/evidence.md": [
                 "pilotreview `p`", "Every formula starts with `=`", "R1C1", "is not in the quote", "--usable-facts",
                 "2 of the 3", "never measured for that window", "only under its own job's ID",
@@ -109,6 +109,11 @@ class DocsTest(unittest.TestCase):
                      "which project will hold research"):
             self.assertIn(must, text)
 
+    def test_ocpr_search_is_the_conductors_call(self):  # release review I1: agents' POST is refused in auto mode
+        self.assertIn("never in a research agent", (ROOT / "playbooks" / "geo-pr.md").read_text())
+        self.assertIn("Never OCPR's `/contract/search`: the conductor runs it", (ROOT / "agents" / "researcher.md").read_text())
+        self.assertIn("never a research agent's", (ROOT / "references" / "sources.md").read_text())
+
     def test_access_ladder_order_is_the_binding_one(self):
         order = "curl → jina → firecrawl → firecrawl stealth → playwright (owner logins) → wayback → alternate copies"
         for path in (ROOT / "references" / "sources.md", ROOT / "agents" / "researcher.md"):
@@ -118,9 +123,12 @@ class DocsTest(unittest.TestCase):
 
     def test_estimate_framings_have_distinct_bases(self):  # A F6, B known issue 5
         eng = (ROOT / "references" / "engine.md").read_text()
-        for must in ('"base": "<the reference class', "full-cycle series", "`shared sources`"):
+        for must in ('"base": "<the reference class', "full-cycle series", "`method` ends with `shared sources: `",
+                     "rebuild the ensemble from the usable estimates", "converted first with its own calc row",
+                     "whose claim starts `<quantity> (median of`"):
             self.assertIn(must, eng)
         self.assertIn("your job's `base`", (ROOT / "agents" / "estimator.md").read_text())
+        self.assertIn("`unit` is your spec's `unit`, verbatim", (ROOT / "agents" / "estimator.md").read_text())
         self.assertIn("a `base`", (ROOT / "agents" / "gap-finder.md").read_text())
         ev = (ROOT / "references" / "evidence.md").read_text()
         for must in ("--mixed-units", "shared sources", "`framing` and `base`"):
@@ -129,7 +137,8 @@ class DocsTest(unittest.TestCase):
     def test_analysis_rigor_is_documented(self):  # A F2, F3, F4, F11, F13
         analyst = (ROOT / "agents" / "analyst.md").read_text()
         for must in ("**Universe table**", "**Decision rule**", "probability-weighted expected value", "**Units:**",
-                     "is a model output", "**Weakest input:**", "`shared sources`", "Never average"):
+                     "is a model output", "**Weakest input:**", "`shared sources: `", "Never average",
+                     "**Two-series gap test:**", "misses the largest firms"):
             self.assertIn(must, analyst)
         self.assertIn("weakest load-bearing input", (ROOT / "references" / "rigor.md").read_text())
         self.assertIn("universe table", (ROOT / "playbooks" / "market-trend.md").read_text())
@@ -226,6 +235,29 @@ class DocsTest(unittest.TestCase):
         self.assertLess(eng.index("`pause` with `owner: true`"), eng.index("`pause` (no `owner`)"))  # M3: read first
         self.assertIn('"pause biz-research"', (ROOT / "SKILL.md").read_text())
         self.assertIn('"pause biz-research"', (ROOT / "templates" / "PLAN.md").read_text())
+
+    def test_analysis_campaign_fixes_from_the_task_10_review(self):  # C1, I2, I8
+        ref = (ROOT / "references" / "analysis-campaign.md").read_text()
+        self.assertIn("Confidential client: never put the client's name together with a number, an internal account or "
+                      "division name, or any figure from this run's internal records into a search or a URL.", ref)
+        for bad in ("confidentiality hint from the plan", "the plan's confidentiality hint", '"fix":'):
+            self.assertNotIn(bad, ref)
+        for must in ("analysis-campaign <section>.<step>", '"fix_list": [<the check', '"watch": [', "redteam-<n>.md",
+                     "--seed <n+1>", "intake:<slug>:<n>", "annex.md"):
+            self.assertIn(must, ref)
+        self.assertIn("`analysis-campaign <section>.<step>: ...`", (ROOT / "references" / "engine.md").read_text())
+        self.assertIn("§1 steps 1, 2 and 7", (ROOT / "SKILL.md").read_text())
+
+    def test_analysis_campaign_fixes_round_2(self):
+        ref = (ROOT / "references" / "analysis-campaign.md").read_text()
+        for must in ("never run these roles untyped", '"key": "redteam-strategy:<n>"', "`brief not public`",
+                     "never to a collect job", '`"items": []`'):
+            self.assertIn(must, ref)
+        self.assertNotIn('"key": "redteam:<n>"', ref)
+        eng, skill = (ROOT / "references" / "engine.md").read_text(), (ROOT / "SKILL.md").read_text()
+        for doc in (eng, skill):
+            self.assertIn("none after its `carry` line", doc)
+        self.assertIn("(analysis campaign: `run_init.py carry` instead", skill)
 
 if __name__ == "__main__":
     unittest.main()
