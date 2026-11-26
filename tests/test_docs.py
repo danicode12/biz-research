@@ -124,7 +124,8 @@ class DocsTest(unittest.TestCase):
     def test_estimate_framings_have_distinct_bases(self):  # A F6, B known issue 5
         eng = (ROOT / "references" / "engine.md").read_text()
         for must in ('"base": "<the reference class', "full-cycle series", "`method` ends with `shared sources: `",
-                     "rebuild the ensemble from the usable estimates", "converted first with its own calc row"):
+                     "rebuild the ensemble from the usable estimates", "converted first with its own calc row",
+                     "whose claim starts `<quantity> (median of`"):
             self.assertIn(must, eng)
         self.assertIn("your job's `base`", (ROOT / "agents" / "estimator.md").read_text())
         self.assertIn("`unit` is your spec's `unit`, verbatim", (ROOT / "agents" / "estimator.md").read_text())
