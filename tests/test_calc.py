@@ -172,5 +172,47 @@ class CalcTest(unittest.TestCase):
             calc.aggregate(run, ["e01-001", "e02-001"], "median", "m")
             self.assertEqual(json.loads((run / "evidence" / "calc.jsonl").read_text().splitlines()[-1])["unit"], "usd")
 
+    def test_agg_count_tallies_its_input_rows(self):
+        # "how many independent reporters": a tally of rows, whatever their values or units
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            rows = [{"id": "c05-001", "value": 3, "unit": "%", "state": "found"},
+                    {"id": "c05-002", "value": "a plan", "unit": "", "state": "found"},
+                    {"id": "c05-003", "state": "found", "origin": "Reuters"}, {"id": "c05-004", "state": "blocked"}]
+            (run / "evidence" / "c05.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            ids = ["c05-001", "c05-002", "c05-003"]
+            self.assertEqual(calc.aggregate(run, ids, "count", "reporters")[1], 3)
+            row = json.loads((run / "evidence" / "calc.jsonl").read_text().splitlines()[-1])
+            self.assertEqual((row["value"], row["unit"], row["method"]),
+                             (3, "rows", "count of 3 rows: c05-001, c05-002, c05-003; shared sources: none"))
+            self.assertEqual(calc.aggregate(run, ["c05-003"], "count", "one reporter")[1], 1)  # one row is a count
+            with self.assertRaisesRegex(ValueError, "c05-004"):
+                calc.aggregate(run, ["c05-001", "c05-004"], "count", "x")  # only found rows are counted
+            with self.assertRaises(KeyError):
+                calc.aggregate(run, ["c05-001", "c05-009"], "count", "x")
+            with self.assertRaisesRegex(ValueError, "each named once"):
+                calc.aggregate(run, ["c05-001", "c05-001"], "count", "x")
+            (run / "ledger.csv").write_text("id,quote_ok,verification,inputs\nc05-001,True,contradicted,\n")
+            with self.assertRaisesRegex(ValueError, "unusable"):
+                calc.aggregate(run, ids, "count", "x")
+            (run / "ledger.csv").unlink()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                calc.main([str(run), "--inputs", ",".join(ids), "--agg", "count", "--claim", "n", "--unit", "reporters"])
+            self.assertEqual(json.loads(out.getvalue())["value"], 3)
+
+    def test_more_than_26_inputs_are_named_x27_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = make_run(d)
+            rows = [{"id": f"c06-{i:03d}", "value": i} for i in range(1, 31)]
+            (run / "evidence" / "c06.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            ids = [r["id"] for r in rows]
+            self.assertEqual([calc.input_name(i) for i in (0, 25, 26, 29)], ["a", "z", "x27", "x30"])
+            self.assertEqual(calc.calc(run, ids, "a + z + x27 + x30", "sum")[1], 1 + 26 + 27 + 30)
+            method = json.loads((run / "evidence" / "calc.jsonl").read_text().splitlines()[-1])["method"]
+            self.assertTrue(method.startswith("a + z + x27 + x30 with a=1.0, b=2.0,") and method.endswith("x30=30.0"), method)
+            self.assertEqual(calc.aggregate(run, ids, "max", "max")[1], 30)
+
+
 if __name__ == "__main__":
     unittest.main()
