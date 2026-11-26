@@ -528,6 +528,21 @@ def over_budget(run, jid):
     return f"{jid}: {', '.join(over)}" if over else ""
 
 
+def estimate_proposal(p):
+    """An estimate proposal in the estimator spec's own shape (engine.md §3 step 3), which gap-finders write: `items`
+    (a list, or one ID) in place of `serves` becomes serves (its first ID), and a missing question is made from the
+    quantity and framing."""
+    p = dict(p)
+    items = [p["items"]] if isinstance(p.get("items"), str) else p.get("items")
+    if p.get("serves") is None and isinstance(items, list) and items and isinstance(items[0], str):
+        p["serves"] = items[0]
+    if not (isinstance(p.get("question"), str) and p["question"].strip()) and isinstance(p.get("quantity"), str) \
+            and p["quantity"].strip():
+        framing = f" ({p['framing']} framing)" if isinstance(p.get("framing"), str) and p["framing"].strip() else ""
+        p["question"] = f"Estimate {p['quantity'].strip()}{framing}"
+    return p
+
+
 def admit(run, fid, accept):
     """Create jobs from the proposals of gap-finder job `fid` that the conductor accepted ("all", or a set of
     1-based numbers). Code checks each one, drops duplicates by ownership key, and clamps the round to the tier."""
@@ -550,6 +565,8 @@ def admit(run, fid, accept):
         if accept != "all" and n not in accept:
             out["rejected"].append(n)
             continue
+        if p.get("type") == "estimate":
+            p = estimate_proposal(p)
         jtype, serves, key = p.get("type", "collect"), p.get("serves"), p.get("key")
         bad = ([] if jtype in ADMIT_TYPES else [f"type {jtype!r} is not one of {ADMIT_TYPES}"]) + \
               ([] if isinstance(key, str) and key.strip() else ["no ownership key"]) + \

@@ -619,6 +619,20 @@ class GapFinderTest(unittest.TestCase):
         budgets = [json.loads((self.run / "jobs" / f"{j}.json").read_text())["budget"] for j in out["created"]]
         self.assertEqual(budgets, [jobs.DEFAULT_BUDGET["collect"], jobs.DEFAULT_BUDGET["estimate"]])
 
+    def test_an_estimate_proposal_with_items_and_no_serves_is_admitted(self):
+        # Runs 2026-11-25 (q1 termite, d9 mosquito): "serves None" for an estimate proposal that carried items
+        est = {"type": "estimate", "key": "estimate:size:analog", "items": ["K04"], "quantity": "market size",
+               "unit": "USD", "framing": "analog", "base": "Florida"}
+        proposals(self.run, "f01", [{**est, "question": "q"}, {**est, "key": "estimate:size:skeptic"},
+                                    {**est, "key": "c", "type": "collect", "question": "q"},
+                                    {**est, "key": "estimate:x", "items": ["K99"], "question": "q"}])
+        out = jobs.admit(self.run, "f01", "all")
+        self.assertEqual(out["created"], ["e01", "e02"])
+        self.assertEqual([i[:2] for i in out["invalid"]], ["3:", "4:"])  # a collect proposal still needs serves
+        specs = [json.loads((self.run / "jobs" / f"{j}.json").read_text()) for j in out["created"]]
+        self.assertEqual([s["items"] for s in specs], [["K04"], ["K04"]])
+        self.assertEqual(specs[1]["question"], "Estimate market size (analog framing)")  # no question: from quantity
+
     def test_a_long_proposals_file_is_fine(self):  # own: the 8,000-character cap cut real proposals
         proposals(self.run, "f01", [prop(f"k{i}", why="w" * 900) for i in range(12)])
         self.assertEqual(jobs.proposals_problem(self.run, "f01"), "")
