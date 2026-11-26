@@ -41,6 +41,27 @@ class StaticChecksTest(unittest.TestCase):
         self.assertEqual(self.differ(b), ["agents/writer.md", "references/engine.md (baseline lines)"])
         self.assertEqual(baseline_diff.static(self.a, b)["references/engine.md (baseline lines)"][0], "Keep this line.")
 
+    def test_the_release_may_change_only_its_own_cards_and_lines(self):
+        # release 2026-11-26: exactly the cards and conductor lines it edits may differ from trial-baseline
+        for root in (self.a,):
+            (root / "agents" / "analyst.md").write_text("Old analyst.\n")
+            (root / "agents" / "researcher.md").write_text("Old researcher.\n")
+        b = skill(Path(self.tmp.name) / "b", engine="1. `setup.py awake`: old\nKeep this line.\n")
+        (b / "agents" / "analyst.md").write_text("New analyst.\n")
+        (b / "agents" / "researcher.md").write_text("New researcher.\n")
+        self.assertEqual(self.differ(b), ["agents/researcher.md"])
+        for doc, first in (("SKILL.md", "8. When no fix round remains, old"),
+                           ("references/engine.md", "8. **Ensembles.** old")):
+            c = skill(Path(self.tmp.name) / f"c-{doc.replace('/', '-')}")
+            for root in (self.a, c):
+                (root / "agents" / "analyst.md").write_text("Old analyst.\n")
+                (root / "agents" / "researcher.md").write_text("Old researcher.\n")
+            (self.a / doc).write_text((self.a / doc).read_text() + first + "\n")
+            self.assertEqual(self.differ(c), [])  # the release's edited line is gone from B: allowed
+            (self.a / doc).write_text((self.a / doc).read_text() + "Another baseline line.\n")
+            self.assertEqual(self.differ(c), [f"{doc} (baseline lines)"])  # any other lost line still differs
+            skill(self.a)
+
 
 if __name__ == "__main__":
     unittest.main()

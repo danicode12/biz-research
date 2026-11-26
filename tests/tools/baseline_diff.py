@@ -1,7 +1,8 @@
 """Run one baseline scenario (a plan with no flag lines) with the scripts of SKILL_A and SKILL_B and compare every file
 it writes, with timestamps and temp paths masked. Also compare: every role card (agents/*.md) byte for byte; the
 conductor docs line by line (every non-empty line of A's SKILL.md, engine.md and analysis-campaign.md must be in B
-byte for byte, except the lines the depth stage edits, listed in EDITED); and the agent() calls engine/wave.js makes
+byte for byte, except the lines the depth stage and release 2026-11-26 edit, listed in EDITED; the cards in
+RELEASE_CARDS are not compared); and the agent() calls engine/wave.js makes
 for the scenario's launch args (needs node; skipped without it). Usage: python3 baseline_diff.py <skill folder A>
 <skill folder B>. Exit 1 on a diff."""
 import hashlib
@@ -17,13 +18,19 @@ from pathlib import Path
 # The baseline lines the depth stage rewrites (Plan A and its final review), by their first words. Any other baseline
 # line that is missing from B is a diff.
 EDITED = {
-    "SKILL.md": ("2. If RUN/log.jsonl has no `approval` line", "- `python3 $S/scripts/run_init.py new \"<slug>\"`"),
+    "SKILL.md": ("2. If RUN/log.jsonl has no `approval` line", "- `python3 $S/scripts/run_init.py new \"<slug>\"`",
+                 # release 2026-11-26 (SKILL.md §3.8 steps 6 and 8)
+                 "6. `jobs.py new RUN grade '", "8. When no fix round remains,"),
     "references/engine.md": ("Every command is `python3 <S>/scripts/<name>.py ...`", "1. `setup.py awake`:",
                              "8. `status.py log RUN stage \"engine ready\"", "2. `stoprule.py RUN`.", "3. **Estimates.**",
                              "2. **Red team:**", "First: if `RUN/log.jsonl` has no `approval` line",
-                             "0. If this session is not in auto mode"),
+                             "0. If this session is not in auto mode",
+                             "8. **Ensembles.**"),  # release 2026-11-26 (engine.md §3 step 8)
     "references/analysis-campaign.md": ("1. `run_init.py carry research/", "3. `status.py log RUN approval"),
 }
+# The role cards release 2026-11-26 edits (gap-finder: estimate proposals; estimator: the plan's unit; analyst: the
+# two-series gap test). Every other card must still match A byte for byte.
+RELEASE_CARDS = {"analyst.md", "estimator.md", "gap-finder.md"}
 WAVE_HARNESS = r"""
 import { readFileSync } from 'node:fs'
 const [, , path, argsJson] = process.argv
@@ -94,6 +101,8 @@ def static(a, b):
     """{name: (A's text, B's text)} for the role cards and the conductor docs (B's text "" when it holds A's lines)."""
     out = {}
     for card in sorted({p.name for p in Path(a, "agents").glob("*.md")} | {p.name for p in Path(b, "agents").glob("*.md")}):
+        if card in RELEASE_CARDS:
+            continue
         pa, pb = Path(a, "agents", card), Path(b, "agents", card)
         out[f"agents/{card}"] = (pa.read_bytes() if pa.exists() else None, pb.read_bytes() if pb.exists() else None)
     for doc, edited in EDITED.items():
