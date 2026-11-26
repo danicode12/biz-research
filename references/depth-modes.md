@@ -21,6 +21,8 @@ Rules for every section:
 - `players` is a list of company names (strings), the companies an expert would name. On a discovery question it is required and non-empty, because it is the sweeps' recall control: a sweep's absence counts only when the sweep found every player you name.
 - List `depth/cards/<job>.json` in `outputs`.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## depth-rank
 (judge) Place every live card except the implied ones (`"origin": "implied"`), the consensus card included, each exactly once. A card is live when its job completed: a card file left by a thesis that was refused its last attempt is not live, so skip it. Each live card has a `screen:<card>:a` job (`grep -l '"screen:<card>:a"' RUN/jobs/*.json`). Read `RUN/PLAN.md`, `S/playbooks/discovery.md` "Pass bars", `RUN/depth/calc.json`, `RUN/depth/reconcile.json`, and each card's own screen rows. Those are the rows whose ID starts with a job whose spec key starts `screen:<card>:` or is `sweep2:<card>` (`grep -l '"screen:<card>:' RUN/jobs/*.json` and `grep -l '"sweep2:<card>"' RUN/jobs/*.json`, then `grep '^<that job>-' RUN/ledger.csv`).
 
@@ -40,8 +42,12 @@ Write `RUN/depth/rank/<job>.json`: `{"placements": [{"card", "bars", "order", "a
 
 **Attacks.** `attack_holds` is a list (empty for the consensus card). For each consensus claim a card attacks, add `{"claim": "C<n>", "holds": true|false, "rows": [<its own screen rows>]}`: claim a string, holds a boolean, rows a list of row IDs. A card takes the reserved slot only when most judges find one of its attacks holding on a row of its own screens.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## predict-match
 (judge) Your spec lists `pairs` of a delta and a predict sample. For each pair, read the delta's `claim` in `RUN/depth/delta.json` and the sample's `implications` in `RUN/depth/predict/<sample>.json`, a list the sample wrote without seeing any delta. Rule whether the delta appears in that list: one implication states the delta's claim with the same mechanism and direction, not just its topic. Write `RUN/depth/predict-match/<job>.json`: `{"matches": [{"delta", "sample", "stated": true|false, "quote": "<the implication that states it, when stated>"}]}`, one match for every pair. A stated match quotes words copied from one of that sample's implications; the check refuses a quote found in none of them.
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## thesis
 (strategist) Write one rival to the expert default, from your spec's `direction` and its `hint`. Read `RUN/BRIEF.md`, `RUN/PLAN.md`, `S/playbooks/discovery.md`, your spec's `pack` (`RUN/<pack>`), `RUN/depth/reconcile.json` and the consensus card (the card in `RUN/depth/cards/` whose `origin` is `consensus`).
@@ -60,11 +66,17 @@ Write `RUN/depth/cards/<job>.json`: `{"card": "<job>", "origin": "thesis:<direct
 - On a discovery question, also add `capability_row` (bar B1's row, a row ID), `overturning_row` when a claims-check verdict in reconcile.json refutes that row (a row that is not refuted itself), and `pending: {"demand", "universe", "price", "fundraising"}` (what the screens must find).
 - List `depth/cards/<job>.json` in `outputs`.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## inherited
 (strategist) Write the carried run's answer (`RUN/deliverables/prior/memo.md`) as a card with the fields and rules of the `thesis` section, `"origin": "inherited"` and no `direction`, citing the rows that memo cites. It attacks consensus claims and names the consensus card as its rival like any thesis. Write `RUN/depth/cards/<job>.json` and list it in `outputs`.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## long-list
 (analyst, the first analysis of a discovery run) Do your card's analysis. Also write `RUN/depth/longlist.json`: `{"pairs": [{"capability", "workflow", "rows"}]}`. It holds 20 to 30 pairs, each a new capability and a costly workflow it could change, with the rows that date the capability or price the workflow. List it in `outputs` beside your analysis.
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## reconcile
 (analyst) Compare the local rows (your spec's `pack`: the owner's internal rows and the carried run's rows) with new web rows on the same quantity:
@@ -78,8 +90,12 @@ Write `RUN/depth/reconcile.md` (one line per pair, naming both row IDs) and `RUN
 - A cap's `cap` is a number, its `row` a ledger row, and `applies_to` a list of row IDs.
 - A claims-check verdict comes from the owner's claims file and rules on a ledger row.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## extract
 (analyst) Read the owner's notes: the class N items of `RUN/local/manifest.json`. Use no web tool. Write `RUN/depth/extract.json`: `{"urls": [{"url", "why"}], "claims": [{"claim", "source"}]}`. It lists every URL the notes cite (each an http or https URL), and each statement that exists only in the notes with its source (the manifest item).
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## calc
 (analyst) For every live card except the implied ones, compute with calc.py (or model.py) the card's value under the frozen win condition, on the card's own universe. A card is live when its job completed: a card file left by a thesis that was refused its last attempt is not live, so skip it. Each live card has a `screen:<card>:a` job (`grep -l '"screen:<card>:a"' RUN/jobs/*.json`).
@@ -89,10 +105,14 @@ Write `RUN/depth/reconcile.md` (one line per pair, naming both row IDs) and `RUN
 
 Write `RUN/depth/calc.json`: `{"cards": {"<card>": {"value": "calc-...", "ev": "calc-...", "venture": "calc-...", "milestones": "calc-...", "judgment_inputs": [{"name", "low", "high", "label": "judgment"}]}}}`. Each of `value`, `ev`, `venture` and `milestones` that the run's question types need is the ID of a usable `calc-` row. A judgment input has numbers `low` < `high` and `"label": "judgment"`.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## deepen-rows
 (analyst) Read only the rows in your spec's `pack`: never the cards, the analyses or the red team. Rank the five cross-row implications that would most change the owner's decision: exactly five, each resting on at least two usable rows. Write `RUN/depth/deepen-rows.json`: `{"origin": "deepen:rows", "implications": [{"id": "I1", "claim", "rows", "decision_effect", "used_by": null}], "implied": [...]}`.
 
 Each implication that would change the decision becomes an implied card, at most 3: `RUN/depth/cards/<job>-i1.json`, `<job>-i2.json`, ... in order. Each has `"card": "<job>-i<n>"`, `"origin": "implied"`, and the fields and rules of the `thesis` section, except that its `attack` list may be empty and its `discriminating_check` needs only its `check`. List the implied card IDs in `implied`, and every file in `outputs`.
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## chain
 (analyst) Write the chain of reasoning for the two selected cards and for the consensus card as a control (`RUN/depth/selection.json`: `top`, `slot`, `consensus`; a null slot is left out). For each card give the chain step by step with rows, its two weakest joints, and an assumption section. The assumption section lists every supplied assumption with its falsifier, whether it is load-bearing, whether it is a regulatory premise, and its ledger status (`supported` or `refuted` with usable rows, or `untested`). Develop the consensus chain as fully as the others.
@@ -109,12 +129,16 @@ Write `RUN/depth/delta.json`: `{"deltas": [{"id": "d1", "card", "origin": "<its 
 - `premise_rows` is a non-empty list of usable evidence rows (FACT or CLAIM type), never `calc-` rows and never estimate or any other INFERENCE rows. For a number built with calc.py, cite the calc row's input rows instead. A calc row is never verified, so a delta resting on one could never be credited, and the check refuses it. Prefer rows that already have a supported or partial verdict: a delta is credited only when every premise row has one.
 - `effect.kind` is flip, bar or number. A number effect gives `change`, the fraction a key number moves (0.3 for 30 percent). A bar effect names the bar or gate in `bar`.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## rederive
 (analyst) You check derivations, not evidence.
 1. Phase 1: from `RUN/BRIEF.md` and the rows in your spec's `pack`, never using the `losing` rows in `RUN/depth/reconcile.json`, write your own recommendation to `RUN/depth/rederive/<job>.phase1.json`: `{"recommendation", "card": "<the card it matches, or null>", "probability": <0-100>}`.
 2. Only then read `RUN/depth/chain-bare.json` and re-prove each statement from the rows. Write `RUN/depth/rederive/<job>.json`: `{"reproofs": [{"id", "proved": true|false, "why"}]}`, one re-proof for every statement ID.
 
 Write phase 1's file before phase 2's: the check compares their times. Never open `chain.json`, `delta.json` or `RUN/analysis/`.
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## depth-answer
 (analyst; the analysis update after the red team: key `analyze:redteam`, or one of its two retries) Read `RUN/depth/flags.json`, keeping only your spec's `flags` group, by each flag's `origin`: `referee` is the flags whose origin is `referee:*` (`referee:M3`, `referee:M4`, `referee:M6`), `redteam` or `implied`; `local` is the flags whose origin is `rederive`, `reconcile` or `assumption`; `all` is both. Also read every `RUN/depth/referees/*.json`, the red team, `RUN/depth/reconcile.json` and `RUN/depth/gate.json`.
@@ -133,6 +157,8 @@ Write `RUN/analysis/<job>.md` as the full, current analysis, as your card's "Ana
 - For groups `all` and `local`, a section whose heading is the line
   ## Where local and web evidence disagree
   (again a real `## ` line): from `RUN/depth/reconcile.md`, naming both rows of every pair, or saying "reconcile not run".
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## arm-b
 (analyst, arm B of the pre-trial check: no depth stage, but `RUN/depth/deepen-rows.json` exists) Do your card's analysis update, and also read `RUN/depth/deepen-rows.json`: use or rebut each implication, citing its rows.
@@ -176,6 +202,8 @@ Write `RUN/depth/redteam/<job>.json`: `{"read": ["<every input you read in full,
 - The check refuses a complete result when an input is missing (that job ends blocked), `read` leaves out an input, `deltas` is not delta.json's list, a quote is not found in the analysis, a row the answer section cites has no entry, there are fewer entries than the inventory's number, or an entry for a cited row has a `used` that is not found in a paragraph, list item or table row of the analysis citing that row.
 - List the JSON file and `analysis/<job>.redteam.md` in `outputs`.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## referee
 (red-teamer) You work one failure mode (your spec's `failure_mode`), blind to the other referees and to the analyst's prose. Read only your spec's `inputs` (M4 and M6: `RUN/depth/chain.json`, `RUN/depth/delta.json`, `RUN/depth/selection.json`; M3: the consensus card `RUN/depth/cards/<consensus>.json` in place of the chain), the cards they name in `RUN/depth/cards/`, and the rows they cite. Never open `RUN/analysis/`. Search as your card's step 5 says when a row would settle a point.
 - M3: for every delta, rule `absent` (absent from the consensus card, the expert default written before any delta existed; never open `RUN/depth/chain.json`, which the job that wrote the deltas also wrote), `material` (it flips the recommendation within the win condition, moves a card across a bar or gate, or moves a key number by more than PLAN.md's Materiality gap) and `major` (a row-backed reason it fails). Also test whether each slot card's `attack` holds.
@@ -188,8 +216,12 @@ Return at most three MAJORs, ranked. Write `RUN/depth/referees/<job>.json`: `{"f
 - `target` is a card ID in `RUN/depth/cards/` or a delta ID in delta.json, written as the file writes it. `disputes` is the list of delta IDs the MAJOR opposes: it contradicts the delta's claim or undermines one of its premise rows. List the deltas of the target's card (the target card, or the target delta's card) that it opposes, and `[]` when the MAJOR agrees with every delta or is neutral to them. A standing MAJOR blocks the credit of exactly the deltas it disputes within that card, and a MAJOR on a delta always blocks that delta; one on another card, the consensus card included, never blocks a delta, even when it argues from that delta's rows (v1.3; this reverses the earlier ruling that a card's MAJORs block all of its deltas). A MAJOR file without `disputes` is read as disputing every delta of its card.
 - `rulings` is for M3 only: one per delta, with `absent`, `material` and `major` as booleans and a `why`. A `major` ruling also gives `major_rows`, the row IDs that back it: it then blocks that delta's credit like a MAJOR aimed at it, until the analysis rejects it with another row.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## predict
 (red-teamer) You are a plain expert. Read only your spec: its `question` (the owner's decision question) and its `consensus_card` (the expert default), and never open another file in `RUN/`. Search as your card's step 5 says. Then list, in your own words, every implication you find that would change the consensus card's decision (its recommendation, size, timing or conditions): what an expert would add, correct or overturn, each with its mechanism and the direction it moves the decision. Write `RUN/depth/predict/<job>.json`: `{"question": "<your spec's question, verbatim>", "implications": ["<one implication>", ...]}`, 1 to 20 non-empty strings. A sample that ends failed or blocked is sent back once (depth.py status does it).
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
 
 ## screen
 (researcher) You check one card of the depth stage (your spec's `card` and `group`). You did not write it, and you never read the cards or the analyses: your spec's question is your whole brief. Collect as your card says. The rank judges read the rows you capture (their IDs start with your job ID) as the card's own screen rows. A `flag:<cid>:<id>` collect job (a test of one load-bearing assumption, spec `card` set) also maps to this section: its rows are evidence for that flag's answer, not the card's own screen rows.
@@ -205,6 +237,8 @@ Log every query in `RUN/searchlog/<job>.tsv` (tool `websearch` or `api`, the que
 - `found_names` is a list of non-empty strings, each a real name (not only a legal suffix such as Inc or LLC), empty when you found none. Recall is matched by tokens: a required name (the consensus card's `players` and the card's control) counts as found when all its words, lowercased, without punctuation and legal suffixes, appear in one of your names. Write each name in full as the source writes it, and list every player you found, competitor or not: a missed name voids the absence.
 - `competitors` is a list of `{"name", "row"}`. A funded direct competitor, or an incumbent or model-vendor page that offers the capability, is a competitor: capture a row for each and cite it. Finding none is a result: say so, and capture rows for the names you did find.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## write
 (writer, depth run) Write as your card says, and also:
 - Read `RUN/depth/status.json` (`memo_first_line`, `lead`, `credited`, `not_run`), `RUN/depth/swap.json`, and every `RUN/analysis/a*.md` whose job key starts `analyze:redteam` (a split retry writes two). Their "Beyond the expert default" and "Where local and web evidence disagree" sections are your sources for the departures and the local evidence.
@@ -217,6 +251,8 @@ Log every query in `RUN/searchlog/<job>.tsv` (tool `websearch` or `api`, the que
 - A discovery question gets a **Fundable thesis** section (`S/playbooks/discovery.md`).
 - Before you write result.json, run `python3 S/scripts/depth.py memo RUN RUN/deliverables/memo.md` and fix every `writing` problem it lists.
 
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
+
 ## grade
 (grader, depth run) Grade as your card says, and also:
 - Run `python3 S/scripts/depth.py memo RUN RUN/deliverables/memo.md`. Record every problem it prints as its own critical failure: `{"item": "depth", "kind": "<the problem's kind: unfixable or writing>", "severity": "critical", "note"}`. jobs.py refuses a grade that records fewer depth failures of a kind than the command prints.
@@ -227,3 +263,5 @@ Log every query in `RUN/searchlog/<job>.tsv` (tool `websearch` or `api`, the que
 - Replay PLAN.md's frozen question: the decision, the win condition, and the "does not count" clauses.
 - Record the replay in grade.json `"depth": {"headline": "...", "power": "...", "measured": [{"cited", "ok": true|false, "note"}]}`, one `measured` entry per red-team `measured` line, with its `cited` row ID. A mismatch the memo repeats is a critical `writing` failure with item `depth`.
 - A critical depth failure fails the grade (`pass` false).
+
+Write `RUN/jobs/<job>.result.json` last, after every file this section names.
