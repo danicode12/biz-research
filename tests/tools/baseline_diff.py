@@ -1,8 +1,8 @@
 """Run one baseline scenario (a plan with no flag lines) with the scripts of SKILL_A and SKILL_B and compare every file
 it writes, with timestamps and temp paths masked. Also compare: every role card (agents/*.md) byte for byte; the
 conductor docs line by line (every non-empty line of A's SKILL.md, engine.md and analysis-campaign.md must be in B
-byte for byte, except the lines the depth stage and release 2026-11-26 edit, listed in EDITED; the cards in
-RELEASE_CARDS are not compared); and the agent() calls engine/wave.js makes
+byte for byte, except the lines the depth stage and release 2026-11-26 edit, listed in EDITED; a card in CARD_EDITS
+may differ only in lines that start with its listed prefixes); and the agent() calls engine/wave.js makes
 for the scenario's launch args (needs node; skipped without it). Usage: python3 baseline_diff.py <skill folder A>
 <skill folder B>. Exit 1 on a diff."""
 import hashlib
@@ -28,9 +28,16 @@ EDITED = {
                              "8. **Ensembles.**"),  # release 2026-11-26 (engine.md §3 step 8)
     "references/analysis-campaign.md": ("1. `run_init.py carry research/", "3. `status.py log RUN approval"),
 }
-# The role cards release 2026-11-26 edits (gap-finder: estimate proposals; estimator: the plan's unit; analyst: the
-# two-series gap test). Every other card must still match A byte for byte.
-RELEASE_CARDS = {"analyst.md", "estimator.md", "gap-finder.md"}
+# The role-card lines release 2026-11-26 edits, by their first words (analyst: the two-series gap test and the shared
+# sources wording; estimator: the plan's unit; gap-finder: estimate proposals; researcher: OCPR's search is the
+# conductor's). A line of A missing from B, or a line of B not in A, must start with one of its card's prefixes. Every
+# other card must still match A byte for byte.
+CARD_EDITS = {
+    "analyst.md": ("   - **Two-series gap test:**", "   - **Estimates:**"),
+    "estimator.md": ("   Never change it afterwards.", "   `unit` is your spec's `unit`, verbatim"),
+    "gap-finder.md": ("   - `\"type\": \"estimate\"` only for a key quantity",),
+    "researcher.md": ("   **Official and registry APIs:**",),
+}
 WAVE_HARNESS = r"""
 import { readFileSync } from 'node:fs'
 const [, , path, argsJson] = process.argv
@@ -101,9 +108,13 @@ def static(a, b):
     """{name: (A's text, B's text)} for the role cards and the conductor docs (B's text "" when it holds A's lines)."""
     out = {}
     for card in sorted({p.name for p in Path(a, "agents").glob("*.md")} | {p.name for p in Path(b, "agents").glob("*.md")}):
-        if card in RELEASE_CARDS:
-            continue
         pa, pb = Path(a, "agents", card), Path(b, "agents", card)
+        if card in CARD_EDITS and pa.exists() and pb.exists():
+            la, lb = pa.read_text().splitlines(), pb.read_text().splitlines()
+            off = [x for x in [l for l in la if l not in set(lb)] + [l for l in lb if l not in set(la)]
+                   if x.strip() and not x.startswith(CARD_EDITS[card])]
+            out[f"agents/{card}"] = ("\n".join(off), "")
+            continue
         out[f"agents/{card}"] = (pa.read_bytes() if pa.exists() else None, pb.read_bytes() if pb.exists() else None)
     for doc, edited in EDITED.items():
         have = set(Path(b, doc).read_text().splitlines())

@@ -43,13 +43,19 @@ class StaticChecksTest(unittest.TestCase):
 
     def test_the_release_may_change_only_its_own_cards_and_lines(self):
         # release 2026-11-26: exactly the cards and conductor lines it edits may differ from trial-baseline
-        for root in (self.a,):
-            (root / "agents" / "analyst.md").write_text("Old analyst.\n")
-            (root / "agents" / "researcher.md").write_text("Old researcher.\n")
+        # review M9: the release's cards get line-level allowances, never a file-level skip
+        (self.a / "agents" / "analyst.md").write_text("# Analyst\n   - **Estimates:** old\nKeep this line.\n")
+        (self.a / "agents" / "researcher.md").write_text("Old researcher.\n")
         b = skill(Path(self.tmp.name) / "b", engine="1. `setup.py awake`: old\nKeep this line.\n")
-        (b / "agents" / "analyst.md").write_text("New analyst.\n")
+        (b / "agents" / "analyst.md").write_text("# Analyst\n   - **Two-series gap test:** new\n   - **Estimates:** new\n"
+                                                 "Keep this line.\n")
         (b / "agents" / "researcher.md").write_text("New researcher.\n")
-        self.assertEqual(self.differ(b), ["agents/researcher.md"])
+        self.assertEqual(self.differ(b), ["agents/researcher.md"])  # the analyst's edits are its allowed lines
+        (b / "agents" / "analyst.md").write_text("# Analyst\n   - **Estimates:** new\nKeep this line, edited.\n")
+        self.assertEqual(self.differ(b), ["agents/analyst.md", "agents/researcher.md"])  # any other edit differs
+        (b / "agents" / "analyst.md").write_text("# Analyst\n   - **Estimates:** old\nKeep this line.\nAn added line.\n")
+        self.assertEqual(self.differ(b), ["agents/analyst.md", "agents/researcher.md"])  # and so does an added line
+        (self.a / "agents" / "analyst.md").write_text("Old analyst.\n")
         for doc, first in (("SKILL.md", "8. When no fix round remains, old"),
                            ("references/engine.md", "8. **Ensembles.** old")):
             c = skill(Path(self.tmp.name) / f"c-{doc.replace('/', '-')}")
