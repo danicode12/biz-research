@@ -220,10 +220,37 @@ def owner_facts(run):
     return "\n".join(out)
 
 
+def stats_snapshot(run, jid):
+    """RUN/verification/stats-at-write-<jid>.json: the run statistics as a write job found them (jobs.new_job writes
+    it when the job is created)."""
+    return run_dir(run) / "verification" / f"stats-at-write-{jid}.json"
+
+
+def snapshot_stats(run, jid):
+    path = stats_snapshot(run, jid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(live_stats(run_dir(run)), indent=2), encoding="utf-8")
+
+
 def run_stats(run):
-    """The run statistics a deliverable may cite as [run:<key>] (the Method note), from merge-summary.json,
-    citecheck.json and coverage.json. Counts are whole numbers; a *_share is a fraction, cited as a % (0.107 is 11%).
-    Item counts cover evidence items only: deliverable items (K01, K02, [D]) are the grader's, never met by evidence."""
+    """The run statistics a deliverable may cite as [run:<key>]: the snapshot of this run's latest write job, when it
+    has one, else the live ones (live_stats). A verify wave after the draft (engine.md §4.3) moves the live
+    verified_* counts; the memo cites the numbers its writer saw."""
+    writes = [j for j, s in own_specs(run, strict=False).items() if isinstance(s, dict) and s.get("type") == "write"]
+    if writes:
+        try:
+            snap = json.loads(stats_snapshot(run, max(writes, key=lambda j: int(j[1:]))).read_text(encoding="utf-8"))
+            if isinstance(snap, dict):
+                return snap
+        except (OSError, ValueError):
+            pass
+    return live_stats(run)
+
+
+def live_stats(run):
+    """The run statistics now, from merge-summary.json, citecheck.json and coverage.json. Counts are whole numbers; a
+    *_share is a fraction, cited as a % (0.107 is 11%). Item counts cover evidence items only: deliverable items (K01,
+    K02, [D]) are the grader's, never met by evidence."""
     def load(p):
         try:
             o = json.loads(p.read_text(encoding="utf-8"))

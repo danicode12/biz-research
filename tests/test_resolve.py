@@ -224,6 +224,31 @@ class ResolveTest(unittest.TestCase):
             self.assertEqual(([m["number"] for m in r["mismatched"]], r["dangling"]), (["900"], ["run:searchez"]))
             self.assertEqual(resolve.resolve(run, memo, brief=True)["mismatched"], [])  # the brief may round
 
+    # Runs 2026-11-25 (4 runs): §4.3's verify wave after the draft moved run:verified_* and the Method came back mismatched
+    def test_run_statistics_resolve_against_the_latest_write_jobs_snapshot(self):
+        import jobs
+        with tempfile.TemporaryDirectory() as d:
+            run = ledger_run(d)
+            (run / "verification").mkdir()
+            ms = run / "verification" / "merge-summary.json"
+            ms.write_text(json.dumps({"rows": 1240, "verification": {"supported": 893}}))
+            memo = run / "memo.md"
+            memo.write_text("893 rows were supported [run:verified_supported].\n")
+            self.assertTrue(resolve.resolve(run, memo)["clean"])  # no write job yet: the live statistics
+            w = jobs.new_job(run, "write", {"deliverable": "memo.md"})
+            snap = json.loads((run / "verification" / f"stats-at-write-{w}.json").read_text())
+            self.assertEqual((snap["verified_supported"], snap["rows"]), (893, 1240))
+            ms.write_text(json.dumps({"rows": 1240, "verification": {"supported": 894}}))  # a verdict after the write
+            self.assertTrue(resolve.resolve(run, memo)["clean"], resolve.resolve(run, memo))  # still resolves
+            self.assertEqual(resolve.run_stats(run)["verified_supported"], 893)  # --stats shows what resolve checks
+            memo.write_text("900 rows were supported [run:verified_supported].\n")
+            self.assertEqual([m["number"] for m in resolve.resolve(run, memo)["mismatched"]], ["900"])  # wrong still fails
+            w2 = jobs.new_job(run, "write", {"deliverable": "memo.md"})  # a fix round snapshots again: the latest wins
+            self.assertEqual((w2, resolve.run_stats(run)["verified_supported"]), ("w02", 894))
+            (run / "verification" / f"stats-at-write-{w2}.json").unlink()  # no snapshot of the latest: live stats
+            ms.write_text(json.dumps({"rows": 1240, "verification": {"supported": 900}}))
+            self.assertTrue(resolve.resolve(run, memo)["clean"])
+
     # B F7: "about eight federal termite awards" passed resolve with no ID
     def test_spelled_out_quantities_need_a_citation(self):
         r = check("There were about eight federal termite awards.\n\n"

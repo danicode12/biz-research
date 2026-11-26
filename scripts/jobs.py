@@ -15,6 +15,7 @@ from common import (ADJUDICATORS, DELIVERABLE_ITEMS, active_path, append_jsonl, 
                     ROLE_BY_TYPE, flags, model_map, own_specs, prior_jobs, prior_rows, resolve_model, run_dir, run_mutex, set_active, sha256_text,
                     upgraded, write_atomic)
 from merge import SEVERITY
+import resolve
 
 LETTERS = {"collect": "c", "datapull": "d", "extract": "x", "verify": "v", "estimate": "e",
            "gapfind": "f", "analyze": "a", "redteam": "r", "write": "w", "grade": "g", "pilotreview": "p",
@@ -216,6 +217,8 @@ def new_job(run, jtype, spec):
         try:
             with (d / f"{jid}.json").open("x", encoding="utf-8") as f:  # O_EXCL: a parallel `new` took it -> next id
                 f.write(json.dumps(job, indent=2, ensure_ascii=False))
+            if jtype == "write":  # the run statistics its writer can cite; resolve.py checks [run:] against them
+                resolve.snapshot_stats(run, jid)
             return jid
         except FileExistsError:
             continue
