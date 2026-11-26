@@ -356,6 +356,24 @@ class WaveRecordTest(unittest.TestCase):
             (None, ["(https://x and y)"])])
         self.assertEqual([ledger_add.problems(g, self.run) for g in gaps], [[], [], []])
 
+    def test_a_refused_gap_row_is_logged_and_mark_done_goes_on(self):
+        # release review M10: any other ledger_add refusal must not abort mark-done mid-wave either
+        now = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+        thr = [{"what": "pest control PR", "tool": "fetch"}]
+        c = jobs.new_job(self.run, "collect", {"question": "q", "items": ["K3"]})  # not a valid checklist ID
+        fit(self.run, [c])
+        status.mark_launch(self.run)
+        agent_done(self.run, c, throttled=thr)
+        r = status.mark_done(self.run, now=now)["retries"][0]
+        fit(self.run, [r])
+        status.mark_launch(self.run)
+        agent_done(self.run, r, throttled=thr)
+        status.mark_done(self.run, now=now)  # no raise
+        self.assertIsNone(status.inflight(status.waves(self.run)))  # the wave closed
+        self.assertEqual([g for g in read_jsonl(self.run / "evidence" / f"{r}.jsonl") if g.get("state") == "blocked"], [])
+        self.assertTrue(any("gap row refused" in e["detail"] and "pest control PR" in e["detail"]
+                            for e in read_jsonl(self.run / "log.jsonl")))
+
     def test_the_writers_launch_refreshes_its_stats_snapshot(self):
         # release review M1: a write job created while verify jobs were pending kept counts from before their verdicts
         ms = self.run / "verification" / "merge-summary.json"

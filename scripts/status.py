@@ -323,7 +323,7 @@ def throttled_url(what):
 
 def throttled_again(run, jid, thr):
     """A retry job's lookups that were throttled again are not retried again: each becomes a blocked gap row in its
-    evidence (once: a re-run writes no duplicate), and the log says so. Every row is type UNKNOWN, which ledger_add
+    evidence (once: a re-run writes no duplicate), and the log says so; a row ledger_add refuses is logged, never raised. Every row is type UNKNOWN, which ledger_add
     validates on its searches (the full `what`); a row whose `what` names a url (throttled_url) also carries it.
     Returns the lookups it wrote rows for."""
     have = {r.get("claim") for r in read_jsonl(run / "evidence" / f"{jid}.jsonl") if isinstance(r, dict)}
@@ -335,9 +335,13 @@ def throttled_again(run, jid, thr):
             continue
         what = str(t["what"])
         url = throttled_url(what)
-        ledger_add.add(run, jid, {"claim": claim, "type": "UNKNOWN", "state": "blocked", "searches": [what],
-                                  "routes": [f"{t.get('tool') or 'tool'} throttled twice: not retried again"],
-                                  **({"item": served[0]} if served else {}), **({"url": url} if url else {})})
+        try:
+            ledger_add.add(run, jid, {"claim": claim, "type": "UNKNOWN", "state": "blocked", "searches": [what],
+                                      "routes": [f"{t.get('tool') or 'tool'} throttled twice: not retried again"],
+                                      **({"item": served[0]} if served else {}), **({"url": url} if url else {})})
+        except ValueError as e:  # a refused gap row never aborts mark-done mid-wave: log it and go on
+            log(run, "throttled", f"{jid}: gap row refused for {what!r}: {e}")
+            continue
         have.add(claim)
         new.append(what)
     if new:
