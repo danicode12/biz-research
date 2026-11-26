@@ -131,7 +131,8 @@ class DocsTest(unittest.TestCase):
     def test_analysis_rigor_is_documented(self):  # A F2, F3, F4, F11, F13
         analyst = (ROOT / "agents" / "analyst.md").read_text()
         for must in ("**Universe table**", "**Decision rule**", "probability-weighted expected value", "**Units:**",
-                     "is a model output", "**Weakest input:**", "`shared sources`", "Never average"):
+                     "is a model output", "**Weakest input:**", "`shared sources: `", "Never average",
+                     "**Two-series gap test:**", "misses the largest firms"):
             self.assertIn(must, analyst)
         self.assertIn("weakest load-bearing input", (ROOT / "references" / "rigor.md").read_text())
         self.assertIn("universe table", (ROOT / "playbooks" / "market-trend.md").read_text())
