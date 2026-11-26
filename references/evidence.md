@@ -21,6 +21,8 @@
 | routes | blocked | access routes tried, e.g. `["curl 403", "jina 403", "firecrawl 403"]` |
 | inputs, method | INFERENCE | evidence IDs and the expression, never the row's own ID. Written by `calc.py`, `model.py` and `audit.py` (job `calc`), and by estimators for their one estimate row (method starting `estimate:`); `ledger_add.py` refuses INFERENCE rows from any other job, and merge rejects one found in any other shard |
 
+FACT or CLAIM in technical domains (AI and ML systems, software, hardware, biotech): a system's self-described design (its architecture, inputs, what it does) is a FACT. Its self-reported performance (accuracy, speed, savings, benchmark scores) is a CLAIM unless it is peer-reviewed, replicated by others, or backed by released code and data.
+
 `merge.py` adds two fields:
 - `quote_ok`: the quote appears in the snapshot after normalization; for INFERENCE rows, all inputs resolve.
 - `verification`: the most severe verdict across lenses, unless adjudicated (see Verdicts).
