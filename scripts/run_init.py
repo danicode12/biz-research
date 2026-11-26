@@ -94,6 +94,8 @@ def carry(new, old, deep=False, frozen=False):
         shutil.copy(SKILL_DIR / "templates" / t, new / t)
     for name in CARRY_DROP:
         (new / name).unlink(missing_ok=True)
+    for f in (new / "verification").glob("stats-at-write-*.json"):  # the source's [run:] snapshots: the new run's
+        f.unlink()  # resolve reads live statistics until its own write job snapshots them
     info = prior.deepen(new, old, frozen) if deep else None
     with (new / "ledger.csv").open(encoding="utf-8") as f:
         rows = max(sum(1 for _ in f) - 1, 0)

@@ -52,6 +52,25 @@ class CarryTest(unittest.TestCase):
             # the old jobs stay in jobs/, so new IDs never reuse an old evidence shard
             self.assertEqual(jobs.new_job(new, "collect", {"question": "q"}), "c02")
 
+    def test_carry_drops_the_source_runs_stats_snapshots(self):
+        # release review M3: the carried run's resolve read the source's frozen [run:] statistics until its own write
+        import resolve
+        with tempfile.TemporaryDirectory() as d:
+            old = finished_run(d)
+            (old / "jobs" / "w01.json").write_text(json.dumps({"id": "w01", "type": "write"}))
+            (old / "verification" / "stats-at-write-w01.json").write_text(json.dumps({"rows": 1}))
+            (old / "verification" / "merge-summary.json").write_text(json.dumps({"rows": 7}))
+            new = old.parent / "2026-11-13-new"
+            for deep in (False, True):
+                if deep:
+                    import shutil
+                    shutil.rmtree(new)
+                run_init.carry(new, old, deep=deep)
+                self.assertEqual(list((new / "verification").glob("stats-at-write-*.json")), [])
+                if not deep:  # a deep carry moves the old engine state to prior/
+                    self.assertEqual(resolve.run_stats(new)["rows"], 7)  # the live statistics
+                self.assertTrue((old / "verification" / "stats-at-write-w01.json").exists())  # the source is untouched
+
     def test_carry_refuses_an_existing_target_or_an_unfinished_source(self):
         with tempfile.TemporaryDirectory() as d:
             old = finished_run(d)
