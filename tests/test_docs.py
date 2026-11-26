@@ -109,6 +109,11 @@ class DocsTest(unittest.TestCase):
                      "which project will hold research"):
             self.assertIn(must, text)
 
+    def test_ocpr_search_is_the_conductors_call(self):  # release review I1: agents' POST is refused in auto mode
+        self.assertIn("never in a research agent", (ROOT / "playbooks" / "geo-pr.md").read_text())
+        self.assertIn("Never OCPR's `/contract/search`: the conductor runs it", (ROOT / "agents" / "researcher.md").read_text())
+        self.assertIn("never a research agent's", (ROOT / "references" / "sources.md").read_text())
+
     def test_access_ladder_order_is_the_binding_one(self):
         order = "curl → jina → firecrawl → firecrawl stealth → playwright (owner logins) → wayback → alternate copies"
         for path in (ROOT / "references" / "sources.md", ROOT / "agents" / "researcher.md"):
