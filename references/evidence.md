@@ -33,6 +33,13 @@ A row with `quote_ok` False or verification `unsupported`/`contradicted` is unus
 
 `merge.py` keeps a shard's row only under its own job's ID (`evidence/c05.jsonl` holds only `c05-…` rows, each once); anything else is skipped with a warning. `merge.py RUN --usable-facts` prints the usable FACT rows (`id item claim value unit`) and changes nothing: the estimator's listing.
 
+## Event-level sources (counts of events: permits, installs, awards, licenses, new firms)
+- Prefer public records of the event itself over keyword proxies: permits (e.g. a city's Socrata portal), registries (e.g. NREL AFDC stations), awards filtered by type (e.g. USAspending), license lists.
+- Define the population before pulling: which events, where, when, and what counts as one.
+- Spot-check 10 rows against that definition and report the precision (matching rows out of 10, e.g. 8/10) in your result's `summary`.
+- Job boards and SEC full-text keyword search scored 1–3 of 10 in a test: use them as context only.
+- A source with precision under 0.7 never carries a headline number.
+
 ## Job result (`jobs/<id>.result.json`, written by the agent)
 `{"status": "complete|not_found|blocked", "summary": "...", "searches": [], "routes": [], "outputs": [], "leads": [], "gaps": [], "conflicts": [], "throttled": [], "counts": {}}`
 - `counts`: `{"searches", "fetched", "firecrawl_searches", "firecrawl_scrapes", "rows"}`, the same keys as a job's `budget`. A count above its budget is logged (`budget` in log.jsonl), never rejected. STATUS sums the Firecrawl counts into credits (about 2 per search, 1 per scrape) against PLAN.md's budget.
