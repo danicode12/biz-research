@@ -632,6 +632,13 @@ class GapFinderTest(unittest.TestCase):
         specs = [json.loads((self.run / "jobs" / f"{j}.json").read_text()) for j in out["created"]]
         self.assertEqual([s["items"] for s in specs], [["K04"], ["K04"]])
         self.assertEqual(specs[1]["question"], "Estimate market size (analog framing)")  # no question: from quantity
+        # release review M4: an estimate that serves several items keeps them all (an estimate spec's items is a list)
+        proposals(self.run, "f01", [{**est, "key": "estimate:size:top-down", "items": ["K04", "K03", "K04"]},
+                                    {**est, "key": "estimate:size:bottom-up", "items": ["K04", "K99"]}])
+        out = jobs.admit(self.run, "f01", "all")
+        self.assertEqual(json.loads((self.run / "jobs" / f"{out['created'][0]}.json").read_text())["items"], ["K04", "K03"])
+        self.assertEqual(len(out["created"]), 1)
+        self.assertIn("'K99' is not a checklist item", out["invalid"][-1])
 
     def test_a_long_proposals_file_is_fine(self):  # own: the 8,000-character cap cut real proposals
         proposals(self.run, "f01", [prop(f"k{i}", why="w" * 900) for i in range(12)])

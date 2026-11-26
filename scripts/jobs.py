@@ -530,12 +530,14 @@ def over_budget(run, jid):
 
 def estimate_proposal(p):
     """An estimate proposal in the estimator spec's own shape (engine.md §3 step 3), which gap-finders write: `items`
-    (a list, or one ID) in place of `serves` becomes serves (its first ID), and a missing question is made from the
-    quantity and framing."""
+    (a list, or one ID) in place of `serves` becomes serves (its first ID) and `more_items` (the rest, which admit
+    keeps in the job's items), and a missing question is made from the quantity and framing."""
     p = dict(p)
     items = [p["items"]] if isinstance(p.get("items"), str) else p.get("items")
     if p.get("serves") is None and isinstance(items, list) and items and isinstance(items[0], str):
         p["serves"] = items[0]
+    if isinstance(items, list):
+        p["more_items"] = list(dict.fromkeys(i for i in items if i != p.get("serves")))
     if not (isinstance(p.get("question"), str) and p["question"].strip()) and isinstance(p.get("quantity"), str) \
             and p["quantity"].strip():
         framing = f" ({p['framing']} framing)" if isinstance(p.get("framing"), str) and p["framing"].strip() else ""
@@ -571,7 +573,8 @@ def admit(run, fid, accept):
         bad = ([] if jtype in ADMIT_TYPES else [f"type {jtype!r} is not one of {ADMIT_TYPES}"]) + \
               ([] if isinstance(key, str) and key.strip() else ["no ownership key"]) + \
               ([] if isinstance(serves, str) and (serves == "brief" or serves in items) else [f"serves {serves!r} is neither a checklist item nor 'brief'"]) + \
-              ([] if isinstance(p.get("question"), str) and p["question"].strip() else ["no question"])
+              ([] if isinstance(p.get("question"), str) and p["question"].strip() else ["no question"]) + \
+              [f"items {i!r} is not a checklist item" for i in p.get("more_items") or [] if i not in items]
         if bad:
             out["invalid"].append(f"{n}: {'; '.join(bad)}")
         elif key in keys:
@@ -580,7 +583,8 @@ def admit(run, fid, accept):
             out["deferred"].append(n)
         else:
             spec = {k: p[k] for k in PROPOSAL_FIELDS if k in p}
-            spec.update(items=[] if serves == "brief" else [serves], proposed_by=fid, budget=dict(DEFAULT_BUDGET[jtype]))
+            spec.update(items=([] if serves == "brief" else [serves]) + (p.get("more_items") or []), proposed_by=fid,
+                        budget=dict(DEFAULT_BUDGET[jtype]))
             out["created"].append(new_job(run, jtype, spec))
             keys.add(key)
     log_event(run, "admit", f"{fid}: created {' '.join(out['created']) or 'none'}; rejected {out['rejected']}; "
