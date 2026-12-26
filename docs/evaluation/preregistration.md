@@ -69,7 +69,7 @@ A hit is an item marked both `argued` and `changes_decision`.
 
 - Arm D was not run. The D sentence was dropped from the judge prompt. The result is labelled preliminary for that reason, although the rule already failed on components that do not depend on D.
 - The scoring command needs arm D's outputs, so components were computed by hand and cross-checked against the `verdict()` function called directly.
-- Arm A ran on tag `depth-v1.2` and arms B and C on `depth-v1.3`. Arm A has depth off, and the build log records the baseline behaviour as unchanged between the two tags.
+- Arm A ran on tag `depth-v1.2` and arms B and C on `depth-v1.3`. Arm A has depth off, and the build log (private, not in this repository) records the baseline behaviour as unchanged between the two tags.
 - The fix cap was not used. The project was closed instead.
 
 ## Changes made for this copy

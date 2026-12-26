@@ -1,4 +1,4 @@
-"""T1 and T2 (blueprint §7.3): carry --deep (and --frozen) on the two archived e2e runs. Each class copies its run
+"""T1 and T2: carry --deep (and --frozen) on the two archived e2e runs. Each class copies its run
 folder (and the _kb beside it) to a temp dir; the archived folders are never written."""
 import json
 import sys

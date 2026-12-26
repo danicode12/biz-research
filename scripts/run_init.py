@@ -20,7 +20,7 @@ WAVE_CAP = re.compile(r"\bwave cap[\s:—–-]*(\d+)", re.I)
 USAGE = re.compile(r"\busage per job\s*(\d+(?:\.\d+)?)\s*%", re.I)
 CARRY = re.compile(r"\*\*Carry:\*\*\s*([A-Za-z0-9._-]+)")
 GAP_CAP = re.compile(r"\bgap cap[\s:—–-]*(\d+)", re.I)
-# depth-stage plan flags (blueprint §0): one line each; plan.json gets a key only when its line is there. A label
+# depth-stage plan flags: one line each; plan.json gets a key only when its line is there. A label
 # captures its value loosely (to the next "**" or the end of the line, so "**A:** x · **B:** y" works) and
 # parse_flags validates it: a value the owner typed is never dropped silently.
 def _flag(label):
@@ -64,7 +64,7 @@ def carry(new, old, deep=False, frozen=False):
     evidence ID, snapshot, verdict and calc row keeps its identity. OLD's deliverables, analyses, model spec, BRIEF.md
     and PLAN.md move to prior/ folders; a fresh BRIEF.md and PLAN.md are copied in. Old job files stay in jobs/
     (all done or failed): new_job numbers new jobs from them, so a new c01 never appends to the old evidence/c01.jsonl.
-    deep (a depth run, blueprint §4): also prior.deepen (old engine state to prior/, items prefixed prior:,
+    deep (a depth run): also prior.deepen (old engine state to prior/, items prefixed prior:,
     local/prior-ids.json, the manifest's class P item, the _kb copy); frozen (with deep): stop.json, no collection."""
     old, new = Path(old), Path(new)
     if frozen and not deep:

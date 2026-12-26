@@ -1,4 +1,4 @@
-"""Placement (blueprint v4 §3, R1.8-R1.9). Each bar is read from the rank judges' verdicts under code rules (a judge's
+"""Placement. Each bar is read from the rank judges' verdicts under code rules (a judge's
 pass is necessary, never sufficient; B2 is computed from the sweeps alone). Tiers are lexicographic: the first group
 of bars decides before the second is counted. B0 (a card whose argument certifies its own control) and a decision
 card's `none-findable` control each drop a card one tier. The selection picks the top card and the reserved slot."""
@@ -110,7 +110,7 @@ def bar_pass(bar, v, led, today):
         return False
     good = [r for r in v.get("rows") or [] if dio.usable(led, r)] if isinstance(v.get("rows"), list) else []
     has_calc = any(r.startswith("calc-") for r in good)
-    if v.get("na") is True:  # N/A only with a bridge calc (blueprint §3)
+    if v.get("na") is True:  # N/A only with a bridge calc
         return bar in NA_BARS and dio.filled(v.get("why")) and has_calc
     if v.get("pass") is not True:
         return False

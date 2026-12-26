@@ -1,4 +1,4 @@
-"""Engine dry run (spec 13): stub agents drive the real scripts through idempotency, a forced mid-wave failure,
+"""Engine dry run: stub agents drive the real scripts through idempotency, a forced mid-wave failure,
 a run lock held by two conductors, template-version invalidation, and a pause that the mod would resume."""
 import json
 import os

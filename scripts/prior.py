@@ -1,4 +1,4 @@
-"""Deep carry (blueprint §4): what `run_init.py carry --deep` adds to a carried run, and the readers of its prior
+"""Deep carry: what `run_init.py carry --deep` adds to a carried run, and the readers of its prior
 evidence: the two named packs, the reconcile selector and the prior rows a file cites."""
 import argparse
 import csv
@@ -182,7 +182,7 @@ def public(run):
 
 
 def reconcile_rows(run):
-    """The local side of reconcile (blueprint §4): ledger rows that are internal or came in with the deep carry."""
+    """The local side of reconcile: ledger rows that are internal or came in with the deep carry."""
     run = run_dir(run)
     prior = prior_rows(run)
     return [rid for rid, r in load_ledger(run).items() if rid in prior or is_internal(r.get("url"))]

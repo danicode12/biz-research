@@ -112,7 +112,7 @@ def _n_origins(rows, item):
 
 
 def credibility(r, cov):
-    """Admiralty information credibility 1-6 by a fixed rule (spec 5); '' for derived or unfound rows.
+    """Admiralty information credibility 1-6 by a fixed rule; '' for derived or unfound rows.
     `cov`: coverage by item. 1 needs >= 2 independent origins and no refuted row in the item."""
     if r.get("type") == "INFERENCE" or r.get("state") != "found":
         return ""

@@ -1,4 +1,4 @@
-"""The local-context manifest (blueprint §4, P6-lite): RUN/local/manifest.json lists every local item the run uses,
+"""The local-context manifest: RUN/local/manifest.json lists every local item the run uses,
 each with a class (P: a carried prior run; N: owner notes; C: owner data) and an optional `confidential` flag.
 It fails closed: only a real JSON `false` makes an item public, and an item with no flag is confidential except the
 item `prior` that `run_init.py carry --deep` writes (prior.add_manifest_item), when the run has prior rows and every

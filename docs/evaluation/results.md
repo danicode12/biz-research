@@ -1,6 +1,6 @@
 # Result tables
 
-All runs: 2026-11-25 and 26. Baseline = tag `trial-baseline`. Depth = tag `depth-v1.3` with the depth stage on. Question 1 is a service-line decision for a regional business. Question 2 is an open discovery question about a new AI venture. Source files are named at the end. They are in a private workspace.
+All runs: 2026-11-25 and 26. Baseline = tag `trial-baseline`. Depth = tag `depth-v1.3` with the depth stage on. Question 1 is a service-line decision for a regional business. Question 2 is an open discovery question about a new AI venture. The files each number was read from are named at the end. They are in a private workspace, not in this repository.
 
 ## 1. Controls (5 judges × 2 orders = 10 cells per pair)
 
@@ -138,7 +138,7 @@ One Campaign-tier run on a market-entry question about a regional service indust
 
 ## Sources
 
-Paths are relative to the private workspace.
+None of these files is in this repository. The paths are relative to the private workspace and are listed so the numbers can be matched to them.
 
 | Section | File |
 |---|---|

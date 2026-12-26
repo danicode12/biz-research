@@ -1,4 +1,4 @@
-"""Machine checks on a leaf analyst's finding card (spec 5.2). A card that fails is refused and the leaf reruns:
+"""Machine checks on a leaf analyst's finding card. A card that fails is refused and the leaf reruns:
 numbers in its answer must resolve (resolve.py's rules); each number states its universe, and its basis when the pack
 mixes bases; an annualized value states its term and the row the term comes from; a gate is a calc row; contrary rows
 in the pack are weighed; a model input equals its row's value or carries a judgment."""

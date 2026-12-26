@@ -1,4 +1,4 @@
-"""The collection stop rule, evaluated in code, never by the model (spec 4.3). Collection stops at the first of:
+"""The collection stop rule, evaluated in code, never by the model. Collection stops at the first of:
 Collection work is every job type a gap-finder admits (jobs.ADMIT_TYPES: collect and estimate).
 (a) sufficient: every mandatory evidence item (deliverable items are the grader's) meets its evidence bar, a gap-finder ran on that state, and no collection job waits;
 (b) saturated: after at least one gap-finder round (admitted or spent), and a collection wave after the latest

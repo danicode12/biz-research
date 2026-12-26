@@ -1,5 +1,5 @@
 """Analyst depth modes (D4 calc, D6): reconcile, extract, calc, the discovery long list, deepen:rows, chain and the
-two-phase re-deriver validate, and refuse what the blueprint forbids (T8, T11)."""
+two-phase re-deriver validate, and refuse what the depth stage forbids (T8, T11)."""
 import os
 import sys
 import tempfile

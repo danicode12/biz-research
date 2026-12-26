@@ -1,4 +1,4 @@
-"""The depth-stage preflight (blueprint §7.1), run by the conductor before the first wave (engine.md §1 step 1) and on
+"""The depth-stage preflight, run by the conductor before the first wave (engine.md §1 step 1) and on
 every resume (§5 step 0), never on a job path. It applies when plan.json has a Depth line or RUN/local/manifest.json
 exists, and refuses to start or resume while (a) the manifest is unreadable or any item counts as confidential
 (P6-lite), (b) under depth v1, the session model is not a known Claude ID, or it is Fable and the Models line does

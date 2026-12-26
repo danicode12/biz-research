@@ -1,10 +1,12 @@
 # M2 end-to-end Deep run (Task 23)
 
+> Development record, lightly edited for publication. It reports the first full Deep-tier run (2026-11-08), scored against 17 criteria, and the defects it found. The archived run folders and review files it cites (`scratch/...`, `/tmp/...`) are not in this repository, and commit ids refer to the private development history. "Owner" means the author, who ran the session; "controller" is the Claude Code session that coordinated the build; "Task 22" and "Task 23" are steps of the build plan, which is not published.
+
 **Question:** "Should a pest control company in Puerto Rico add commercial termite contracts in the San Juan metro over the next 3 years? How big is that segment, is it growing, and who serves it? Deep tier."
 **Run:** `/tmp/bizr-m2/research/2026-11-08-pr-commercial-termite`, archived at `scratch/e2e-runs/2026-11-08-m2-deep/` (with `p1.log`, `overlap.txt` and `_kb/`).
 **Tier:** Deep · **Session:** VS Code extension, auto mode, Claude Code 2.1.319 · **Plan approved:** 16:23:34Z · **Delivered:** 19:36:23Z (3 h 13 min wall clock) · **Skill:** m2-engine from bb54448. Two fixes landed mid-run, both in code the run had not yet reached: e2af45b (govdata annual QCEW) and 4322344 (malformed URLs).
 
-The full reviews are in `scratch/m2-deep-review/`:
+Three full reviews were written (in `scratch/m2-deep-review/`, not published):
 - A-memo-quality.md: the deliverable, from a demanding client's view;
 - B-process.md: the conductor and engine;
 - C-criteria.md: an independent pass over the 17 criteria.

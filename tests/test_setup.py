@@ -111,18 +111,18 @@ class SetupTest(unittest.TestCase):
                 self.assertIn(f"Edit(/{form}/**)", perms["deny"])  # added to read, never to edit
 
     def test_configure_disables_the_plugins_this_install_lists_for_research_projects(self):
-        # Task 23: the owner's "ponytail" plugin told every research agent to be minimal; the owner chose to turn it off
-        # in research projects only. The list is this install's own (config/local.json, never committed).
+        # A plugin that tells every agent to be brief also reaches the research agents; an install can list such plugins
+        # to turn off in research projects only. The list is this install's own (config/local.json, never committed).
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as cfg:
             local = Path(cfg) / "local.json"
             with mock.patch.object(setup, "LOCAL_CONFIG", local):
                 setup.configure(d)  # no local file: nothing disabled
                 s = json.loads((Path(d) / ".claude" / "settings.local.json").read_text())
                 self.assertNotIn("enabledPlugins", s)
-                local.write_text(json.dumps({"disable_plugins_in_research_projects": ["ponytail@ponytail"]}))
-                self.assertIn("enabledPlugins.ponytail@ponytail=false", setup.configure(d))
+                local.write_text(json.dumps({"disable_plugins_in_research_projects": ["loud@m"]}))
+                self.assertIn("enabledPlugins.loud@m=false", setup.configure(d))
                 s = json.loads((Path(d) / ".claude" / "settings.local.json").read_text())
-                self.assertEqual(s["enabledPlugins"], {"ponytail@ponytail": False})
+                self.assertEqual(s["enabledPlugins"], {"loud@m": False})
                 self.assertEqual(setup.configure(d), [])
 
     def test_check_reports_a_project_without_the_skill_folder_added(self):
@@ -281,33 +281,33 @@ class SetupTest(unittest.TestCase):
     def test_plugins_and_hooks_that_add_context_to_agents_are_named(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as proj:
             h, p = Path(home), Path(proj)
-            loud = h / "cache" / "ponytail"
+            loud = h / "cache" / "loud"
             (loud / ".claude-plugin").mkdir(parents=True)
             (loud / "hooks").mkdir()
-            (loud / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "ponytail", "hooks": "./hooks/x.json"}))
+            (loud / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "loud", "hooks": "./hooks/x.json"}))
             (loud / "hooks" / "x.json").write_text(json.dumps({"hooks": {"SubagentStart": [{"hooks": []}], "PreToolUse": [{}]}}))
             quiet = h / "cache" / "quiet"
             (quiet / "hooks").mkdir(parents=True)
             (quiet / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {"SessionStart": [{}], "PostToolUse": [{}]}}))
             (h / ".claude" / "plugins").mkdir(parents=True)
             (h / ".claude" / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {
-                "ponytail@ponytail": [{"installPath": str(loud)}], "quiet@m": [{"installPath": str(quiet)}]}}))
+                "loud@m": [{"installPath": str(loud)}], "quiet@m": [{"installPath": str(quiet)}]}}))
             user = h / ".claude" / "settings.json"
-            user.write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": True, "quiet@m": True},
+            user.write_text(json.dumps({"enabledPlugins": {"loud@m": True, "quiet@m": True},
                                         "hooks": {"UserPromptSubmit": [{"hooks": []}]}}))
             self.assertEqual(setup.context_hooks(p, h), [("settings", str(user), ["UserPromptSubmit"]),
-                                                        ("plugin", "ponytail@ponytail", ["SubagentStart"])])
+                                                        ("plugin", "loud@m", ["SubagentStart"])])
             w = " ".join(setup.context_hook_warnings(p, h))
-            for needle in ("--disable-plugin ponytail@ponytail", "disable_plugins_in_research_projects", str(setup.LOCAL_CONFIG)):
+            for needle in ("--disable-plugin loud@m", "disable_plugins_in_research_projects", str(setup.LOCAL_CONFIG)):
                 self.assertIn(needle, w)
             with mock.patch.object(setup, "LOCAL_CONFIG", h / "no-local.json"):  # no install-wide list
-                self.assertIn("enabledPlugins.ponytail@ponytail=false", setup.configure(p, disable=["ponytail@ponytail"]))
-                self.assertNotIn("enabledPlugins.ponytail@ponytail=false", setup.configure(p, disable=["ponytail@ponytail"]))
+                self.assertIn("enabledPlugins.loud@m=false", setup.configure(p, disable=["loud@m"]))
+                self.assertNotIn("enabledPlugins.loud@m=false", setup.configure(p, disable=["loud@m"]))
                 with self.assertRaises(SystemExit):
-                    setup.configure(p, disable=["ponytail"])  # an id is name@marketplace, as the warning prints it
+                    setup.configure(p, disable=["loud"])  # an id is name@marketplace, as the warning prints it
             local = json.loads((p / ".claude" / "settings.local.json").read_text())
-            self.assertEqual(local["enabledPlugins"], {"ponytail@ponytail": False})
-            self.assertTrue(json.loads(user.read_text())["enabledPlugins"]["ponytail@ponytail"])  # never the user's file
+            self.assertEqual(local["enabledPlugins"], {"loud@m": False})
+            self.assertTrue(json.loads(user.read_text())["enabledPlugins"]["loud@m"])  # never the user's file
             self.assertEqual([src for _, src, _ in setup.context_hooks(p, h)], [str(user)])  # off in this project
 
 if __name__ == "__main__":

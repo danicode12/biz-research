@@ -1,4 +1,4 @@
-"""P7 (blueprint §6): the effort carrier (a spec's `effort` reaches agent()) and the measured effort factor."""
+"""P7: the effort carrier (a spec's `effort` reaches agent()) and the measured effort factor."""
 import json
 import sys
 import tempfile

@@ -20,11 +20,19 @@ class CommonTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"B": "9"}):
                 self.assertEqual(common.load_keys(f), {"A": "1", "B": "9"})
 
-    @unittest.skipUnless(common.KEYS_FILE.exists(), "config/shared-keys.env is not in this copy")
-    def test_shared_keys_file_has_both_keys(self):
-        keys = common.load_keys()
-        self.assertTrue(keys.get("CENSUS_API_KEY"))
-        self.assertTrue(keys.get("FRED_API_KEY"))
+    def test_the_example_keys_file_yields_no_keys(self):
+        example = common.KEYS_FILE.with_name("shared-keys.env.example")
+        text = example.read_text(encoding="utf-8")
+        self.assertIn("CENSUS_API_KEY=" + common.KEYS_PLACEHOLDER, text)
+        self.assertIn("FRED_API_KEY=" + common.KEYS_PLACEHOLDER, text)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CENSUS_API_KEY", None)
+            os.environ.pop("FRED_API_KEY", None)
+            self.assertEqual(common.load_keys(example), {})  # a copied, unedited example counts as no key
+
+    def test_the_real_keys_file_is_ignored_by_git(self):
+        ignore = (common.SKILL_DIR / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("config/shared-keys.env", ignore)
 
     def test_read_jsonl_skips_truncated_line(self):
         with tempfile.TemporaryDirectory() as d:

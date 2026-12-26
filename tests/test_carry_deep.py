@@ -1,4 +1,4 @@
-"""carry --deep and --frozen on a small synthetic run (blueprint §4); the real-folder checks are test_carry_real.py."""
+"""carry --deep and --frozen on a small synthetic run; the real-folder checks are test_carry_real.py."""
 import contextlib
 import io
 import json

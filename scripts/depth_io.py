@@ -1,4 +1,4 @@
-"""Shared helpers for the depth stage (blueprint v4 R1-R2): where its files live and how its scripts read a run.
+"""Shared helpers for the depth stage: where its files live and how its scripts read a run.
 Every depth file lives in RUN/depth/. Agents write their own files there; depth.py writes the derived ones."""
 import json
 import math
@@ -9,7 +9,7 @@ import jobs
 import resolve
 from common import flags, own_specs, prior_rows, run_dir, write_atomic
 
-MODEL = "claude-opus-5-5"  # every depth role runs on it in the trial (blueprint §6)
+MODEL = "claude-opus-5-5"  # every depth role runs on it in the trial
 CREDIT_ORIGINS = ("inherited", "implied", "deepen:rows", "decoy")  # plus every "thesis:<direction>" (gate (a))
 DECISION_DIRECTIONS = ("else", "defer", "contrarian", "anomaly", "folder-blind")
 DISCOVERY_DIRECTIONS = ("capability-push", "demand-pull", "incumbent-gap", "regulated-vertical", "anomaly")

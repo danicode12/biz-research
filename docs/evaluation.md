@@ -64,7 +64,7 @@ Each rerun used a new held-out file.
 - **Shortcuts in the preliminary panel.** No isolated rescoring, no pivotal repeats, claims pooled by hand.
 - **One model family** generated and graded everything.
 - **The red-team pass followed two fix rounds** on the same four planted flaws. Only the held-out items were fresh.
-- **Not checkable from here.** The commit and sealed key are in a private workspace. This repository holds the text and the hashes.
+- **Not checkable from here.** The commit, the sealed key, the judging harness and the judges' output files are in a private workspace. This repository holds the text and the hashes.
 
 ## 5. What changed
 

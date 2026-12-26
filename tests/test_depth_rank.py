@@ -14,7 +14,7 @@ import depth_rank
 import jobs
 
 TODAY = date(2026, 11, 24)
-Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc (blueprint §3)
+Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc
                "why": "residential universe: Q2 applies only to commercial cards"}}
 Q2_PASS = {"Q2": {"pass": True, "rows": ["calc-002"], "why": "ties to the carried total"}}
 
@@ -55,13 +55,13 @@ class BarRuleTest(unittest.TestCase):
         v["funds"].append({"fund": "Fund C", "row": "f1", "led": True})
         self.assertTrue(depth_rank.bar_pass("B5", v, self.LED, TODAY))
 
-    def test_b5_counts_only_funds_that_led_a_round_in_the_last_18_months(self):  # blueprint §3
+    def test_b5_counts_only_funds_that_led_a_round_in_the_last_18_months(self):
         two = [{"fund": "Fund A", "row": "f1", "led": True}, {"fund": "Fund B", "row": "f2", "led": True}]
         for third in ({"fund": "Fund C", "row": "f1"}, {"fund": "Fund C", "row": "f1", "led": False},
                       {"fund": "Fund C", "row": "m19", "led": True}, {"fund": "Fund C", "row": "old", "led": True}):
             self.assertFalse(depth_rank.bar_pass("B5", {"pass": True, "funds": two + [third]}, self.LED, TODAY), third)
 
-    def test_d2_needs_a_win_row_dated_within_24_months(self):  # blueprint §3
+    def test_d2_needs_a_win_row_dated_within_24_months(self):
         d2 = lambda w: depth_rank.bar_pass("D2", {"pass": True, "rows": ["f1"], **w}, self.LED, TODAY)  # noqa
         self.assertTrue(d2({"win_row": "f1"}))
         self.assertTrue(d2({"win_row": "m19"}))
@@ -75,7 +75,7 @@ class BarRuleTest(unittest.TestCase):
         self.assertTrue(depth_rank.bar_pass("Q2", {"na": True, "rows": ["calc-1"], "why": "residential"}, self.LED, TODAY))
         self.assertFalse(depth_rank.bar_pass("D2", {"na": True, "why": "x"}, self.LED, TODAY))
 
-    def test_a_q2_na_needs_a_bridge_calc(self):  # blueprint §3: N/A, with a bridge calc
+    def test_a_q2_na_needs_a_bridge_calc(self):  # N/A, with a bridge calc
         self.assertFalse(depth_rank.bar_pass("Q2", {"na": True, "why": "residential"}, self.LED, TODAY))
         self.assertFalse(depth_rank.bar_pass("Q2", {"na": True, "rows": ["f1"], "why": "residential"}, self.LED, TODAY))
         self.assertFalse(depth_rank.bar_pass("Q2", {"na": True, "rows": ["calc-9"], "why": "residential"}, self.LED, TODAY))
@@ -218,7 +218,7 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(sc[b]["score"], [4, 0])  # B0: five first-group passes, one tier down
         self.assertEqual(depth_rank.ordered(sc), [cons, a, b])
 
-    def test_a_decision_card_without_a_control_drops_a_tier(self):  # blueprint §3: none-findable, one tier down
+    def test_a_decision_card_without_a_control_drops_a_tier(self):  # none-findable, one tier down
         cons, (th,) = self.cards("else", **{"else": {"control": "none-findable"}})
         pl = [fx.placement(cons, {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}, order=1),
               fx.placement(th, {**fx.passing(fx.DECISION_FIRST), **Q2_PASS}, order=2)]

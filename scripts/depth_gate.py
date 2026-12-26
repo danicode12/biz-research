@@ -1,4 +1,4 @@
-"""Derived depth state (blueprint v4 R1.12, R2, §7.1): the flags analyze:redteam must answer, the credited-departure
+"""Derived depth state: the flags analyze:redteam must answer, the credited-departure
 gate, the swap, the per-origin hits, the quorums, and whether the stage was consumed. Derived from the files on disk
 and deterministic, so two depth.py status calls in a row write the same bytes. Not strictly pure: dio.ledger reads
 through cards.fresh_ledger, which re-merges ledger.csv when an evidence shard is newer."""

@@ -1,4 +1,4 @@
-"""The depth stage's file checks and status (blueprint v4 R1-R2). It never launches anything: the conductor creates
+"""The depth stage's file checks and status. It never launches anything: the conductor creates
 the jobs it prints (references/engine.md §4.1b) and the existing wave loop runs them.
 
   depth.py status RUN                   recompute selection, flags, gate, swap, hits and quorums; print the state
@@ -494,7 +494,7 @@ def _redteam_spent(run, keys):
 
 
 def void_reason(run, q, qwhy, cons, keys=None):
-    """Why a trial's question is void (blueprint R2, §7.1): a quorum below its bar, or analyze:redteam failed after its
+    """Why a trial's question is void: a quorum below its bar, or analyze:redteam failed after its
     split retry; '' otherwise and in an owner run."""
     if not dio.is_trial(run):
         return ""
@@ -578,7 +578,7 @@ def depth_fix(run):
 
 
 def promoted_sweep(run, sw, keys):
-    """The promoted card's second sweep (blueprint R2: a promoted card gets its second sweep): the job keyed
+    """The promoted card's second sweep: the job keyed
     sweep2:<card>, created here when it does not exist yet; None when swap promoted no card, and in a decision run,
     which has no sweeps (s_sweep2): there the promotion stands on the other failure rules alone."""
     cid = sw.get("promoted")

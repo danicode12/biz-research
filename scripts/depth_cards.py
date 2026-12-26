@@ -1,4 +1,4 @@
-"""Result checks for the depth stage's job modes (blueprint v4 R1-R2). jobs.check_result calls problem() for every
+"""Result checks for the depth stage's job modes. jobs.check_result calls problem() for every
 complete result; it returns '' or the reason the result is refused, so the job reruns with it (one of MAX_ATTEMPTS).
 A run without `depth: v1` is never checked here, whatever its jobs' modes are called: the baseline is unchanged."""
 import re

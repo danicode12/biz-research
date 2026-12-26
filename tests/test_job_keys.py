@@ -1,4 +1,4 @@
-"""J1 and the J1 part of T13 (blueprint §7.3): in an upgraded run, jobs.py new returns the existing job for an
+"""J1 and the J1 part of T13: in an upgraded run, jobs.py new returns the existing job for an
 existing key, so a step re-entered after a kill never makes a second job; a deep carry's prior jobs never match."""
 import contextlib
 import io

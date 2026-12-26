@@ -9,7 +9,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from common import MARKER, SKILL_DIR, claude_process, key, parse_iso
+from common import KEYS_HELP, MARKER, SKILL_DIR, claude_process, key, parse_iso
 from recalc import find_soffice
 
 ENV = {"CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION": "100000",
@@ -266,7 +266,7 @@ def check(project="."):
         problems.append("Python 3.10+ required")
     for k in ("CENSUS_API_KEY", "FRED_API_KEY"):
         if not key(k):
-            problems.append(f"{k} missing (environment or config/shared-keys.env)")
+            problems.append(f"{k} missing: {KEYS_HELP}")
     sl = Path(project) / ".claude" / "settings.local.json"
     proj = _load(sl)
     if proj is None:

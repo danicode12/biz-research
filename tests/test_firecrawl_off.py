@@ -1,4 +1,4 @@
-"""T5 (blueprint §7.3): with **Firecrawl:** off, admitted and retry jobs get Firecrawl budget 0 and the hint, and a
+"""T5: with **Firecrawl:** off, admitted and retry jobs get Firecrawl budget 0 and the hint, and a
 result with one Firecrawl row loses only that row."""
 import json
 import re

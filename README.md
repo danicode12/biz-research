@@ -1,86 +1,61 @@
 # biz-research
 
-A Claude Code skill that researches a business question the way a careful analyst team would, and hands you a decision. It covers market and trend questions ("is X growing, and will it keep growing?") and growth questions for a specific business ("should we add Y?").
+![tests](https://github.com/danicode12/biz-research/actions/workflows/tests.yml/badge.svg)
 
-You answer a short interview and approve one plan. After that it runs on its own:
-- parallel research agents, in English and Spanish;
-- official data pulled from BLS, Census and FRED;
-- every number backed by a quote from a saved copy of its source;
-- independent verifiers who re-check the facts the answer rests on;
-- a red team on a different model that attacks the conclusions;
-- a grader that checks the result before you see it.
+Ask an LLM a business question ("should we add this service line?") and it returns market sizes and growth rates with no way to check where they came from. `biz-research` is a Claude Code Skill that runs the question as a pipeline of agents and scripts in which every number in the answer must point to a quote found in a saved copy of its source. One added stage was tested against the Skill without it and did not improve the answers; those results are below.
 
-## What you get
-Everything lands in `research/<date>-<topic>/` inside the project you ran it from:
-- **`deliverables/brief.md`**: a two-page owner brief in plain language. Read this first.
-- **`deliverables/memo.md`**: the full decision memo. It has the answer with its likelihood and confidence, key judgments, alternatives, the assumptions it hinges on, indicators to watch, method, and what is still unknown (Residue). Every number carries an evidence ID.
-- **`deliverables/model.xlsx`** (when money is involved): the sizing and scenario model, with every input tied to a source or marked as a judgment.
-- **`ledger.csv`**: every piece of evidence, with its quote, source, reliability grade and verification verdict.
-- **`STATUS.md`**: where the run is, and what it is doing next.
+I built this because I was making real decisions on research an LLM had written, and I could not trace its numbers back to anything. I wanted every figure to arrive with the sentence it came from. Testing it taught me something I did not expect: the "depth" stage I had put the most work into did not beat the pipeline without it, so I shelved it.
 
-A script blocks delivery if any number in the brief or memo lacks a source that states it.
+## What a run looks like
 
-## Effort tiers
-The interview recommends one, and you choose.
+[`examples/commercial-termite-san-juan/`](examples/commercial-termite-san-juan/) holds files from one real run (2026-11-25) on whether a pest control company should add commercial termite contracts in the San Juan metro. It ran 208 jobs in 22 waves (35 collect, 146 verify, 27 others) and took 2 h 22 min from plan approval to delivery. The ledger has 1,674 evidence rows citing 369 URLs; 1,532 are marked found, and the quote-in-saved-page check passed on all 1,532. Verifiers marked 1,038 rows supported, 75 partial, 2 contradicted and 559 unverified. The first grader pass failed with 7 critical findings, including a brief that overstated a competitor's hold on national accounts (`verification/g01.grade.json`). After a rewrite, the second pass passed. The answer was a conditional yes at low confidence. No Puerto Rico price data was found.
 
-| Tier | Good for | Typical scale | Typical time and usage |
-|---|---|---|---|
-| **Quick** | one or two sub-questions | 5–20 agents | under an hour; a small part of a 5-hour usage window |
-| **Deep** | a material decision with several parts | typically 100–250 agents; several hundred if the evidence calls for more rounds | 2–4 hours; most of one 5-hour window |
-| **Campaign** | many companies, towns or products, over days | hundreds to thousands of agents | days; it pauses at usage limits and resumes by itself |
+## Was it tested?
 
-Deep and Campaign stop collecting when the evidence is in, or when new searches stop adding anything. Usage limits never cut the research: they only move it later. You can raise the number of research rounds in the plan (for example "wave cap 12") or redirect a run mid-way ("keep digging on competitor pricing").
+Two evaluations compare an optional "depth" stage with the Skill without it; one tests the red-team agent. Full record: [`docs/evaluation.md`](docs/evaluation.md).
 
-## Install (once per computer)
-Open Claude Code in any folder and say:
+| Evaluation | Result | What it does not show |
+|---|---|---|
+| Blind panel: 2 judges, 2 orders, 2 questions | A tie. Mean total of 60: 42.50 baseline vs 43.00 depth on one question, 37.75 vs 37.75 on the other. | Cells scoring the same answer differed by up to 5 points of 60, so these gaps cannot be told apart from noise. |
+| Hidden-insight test: sealed key, rule fixed in advance | Failed. Depth-on hit 0 of 5 under the Opus judge and 2 of 5 under the Sonnet judge. The rule needed 3 of 5 and the planted item under both. | One held-out question, and a section heading marked the depth memo. |
+| Planted-flaw test of the red team | Passed on the last allowed attempt. Run 1 invalid, run 2 failed (3 of 4 planted, 1 false alarm), run 3 caught 4 of 4 planted and 3 of 3 held-out with 0 false alarms. | The pass followed two fix rounds on the same four planted flaws; only the held-out items were fresh. |
 
-> Clone the private GitHub repo danicode12/biz-research into ~/.claude/skills/biz-research (use gh), then read its INSTALL.md and follow it.
+All graders were Claude models. The depth stage stays in the code, off by default.
 
-The install does all of this, and asks before anything that needs you:
-- clones the skill into `~/.claude/skills/biz-research`;
-- sets up its Python environment;
-- installs the Firecrawl plugin;
-- configures the project and verifies everything.
+## How it works
 
-The repo is private, so you need access to `danicode12/biz-research` on GitHub.
+1. Interview and one plan approval: `SKILL.md` §1–2, `templates/PLAN.md`.
+2. Collection waves of parallel agents: `engine/wave.js`, `references/engine.md`, `agents/researcher.md`.
+3. Evidence ledger: `scripts/fetch.py` saves each page, and `scripts/merge.py` marks a row `quote_ok` only when its quote and value appear in the saved copy.
+4. Independent verification: `agents/verifier.md`. Verifiers see claims and sources, never the draft.
+5. Analysis: `agents/analyst.md`, with arithmetic done by `scripts/calc.py`.
+6. Red team in a clean context on a model tier other than the conductor's: `agents/red-teamer.md`.
+7. Writer, then a grader that did not write the memo: `agents/writer.md`, `agents/grader.md`.
+8. Delivery gate: `scripts/resolve.py` exits non-zero when a number in the memo or brief has no cited ledger row that states it.
 
-**After that, the skill is available in every Claude Code session on your computer**, in the terminal and in VS Code, in any project. Updating later is `git -C ~/.claude/skills/biz-research pull`.
+`agents/` holds 18 role cards; the 12 not named above cover gap-finding, estimates, pilot reviews and the analysis-campaign stage.
 
-## Use it
-1. Open the project where you want the research to live, and say:
-   `/biz-research Should my pest control company add commercial termite contracts in San Juan?`
-   Or just ask a business question that needs sourced evidence.
-2. **First time in a project:** it sets the project up (permissions and a `research/` folder) and asks you to restart the session once. After that it starts right away.
-3. **Answer the interview.** If you know facts about your own business (accounts, crews, budget), give them: they can flip the answer.
-4. **Deep and Campaign:** switch the session to **auto mode** (the mode selector below the prompt box, or Shift+Tab) before you approve. The run's agents can't answer permission prompts.
-5. **Approve the plan** with a normal reply. Then leave it running, with the Mac awake and plugged in.
+Choices made to keep the model honest: quotes are checked against saved pages, not a model's summary of them; only scripts write the ledger and status files (`scripts/setup.py` denies agents those edits); a "not found" row must list the searches tried. The cost is time and usage: 146 of the example's 208 jobs were verification.
 
-## Pause, continue, check
-- **Pause (Deep and Campaign):** say "pause biz-research". It pauses at a safe point and tells you when it's safe to close.
-- **Continue:** in any session in the same project, say `continue biz-research <run folder name>`. It picks up exactly where it stopped and never redoes finished work.
-- **Usage limits:** Deep and Campaign pause on their own before your 5-hour window runs out, and resume about 5 minutes after it resets, as long as the session stays open and the Mac is awake. If you closed it, type the continue line after the reset. Claude Code only reports the 5-hour window, so a weekly limit can stop a run mid-way. Nothing is lost: type `continue` after the weekly reset.
-- **Progress:** open the run's `STATUS.md`, or ask "how's the run going?".
+## Limits
 
-## Good to know
-- **Data coverage:** official series cover the US and Puerto Rico (BLS QCEW and OEWS, Census CBP and the Economic Census, FRED). Elsewhere it relies on the web and Firecrawl. Puerto Rico has its own guide: Spanish sources, government contract registries, and which datasets exclude the island.
-- **Honest about gaps:** when data doesn't exist (for example private prices that are never published), the memo says so and lowers its stated confidence rather than guessing.
-- **Not covered:** reading your company's confidential documents, and document-based acquisition due diligence. An acquisition question still runs, as general market research. Keep confidential files out of research projects: agents search the web with what they read.
-- **Optional settings** (in `~/.claude/settings.json` → `env`):
-  - `JINA_API_KEY`: a free key from jina.ai, which speeds up page reading on big runs;
-  - `BIZR_CONTACT`: your email, which sec.gov and bls.gov ask scripts for. It is sent to every site the skill reads, so it is off unless you set it.
-- **Plugins that add instructions to every agent** (for example a "be minimal" coding-style plugin) can hurt research. The setup check warns about them, and `setup.py configure . --disable-plugin <id>` turns one off in a research project only. To turn some off in every research project, list them in `config/local.json` (never committed):
-  `{"disable_plugins_in_research_projects": ["<name>@<marketplace>"]}`
+- The evaluations compare two versions of the Skill. None compares it with a plain Claude session or a human analyst.
+- A verified quote shows the source says it, not that the source is right. 559 of the example's 1,674 rows ended unverified.
+- `resolve.py` matches numbers to rows. It cannot judge the sentence around them: the example's first draft passed it and still failed the grader.
+- After the last fix round, a memo that still fails the gate ships with the failures listed in its Residue section.
+- Official data pulls cover three recipes (BLS QCEW, Census CBP, FRED). Everything else is web search.
+- The install is written for macOS (Homebrew, `caffeinate`).
 
-## For maintainers
-- **Layout:**
-  - `SKILL.md`: the conductor's instructions; `references/engine.md` for Deep and Campaign;
-  - `agents/`: role cards (researcher, verifier, estimator, analyst, red-teamer, writer, grader, gap-finder, pilot reviewer);
-  - `scripts/`: the bookkeeping (jobs, merge, verification batches, stop rule, usage pacing, the delivery gate), with tests in `tests/`;
-  - `engine/wave.js`: the wave workflow, launched by file path;
-  - `hooks/`: the mod (usage file, timed auto-resume, raw Firecrawl capture);
-  - `playbooks/`, `references/`, `templates/`;
-  - `config/shared-keys.env`: free shared Census and FRED keys. The repo is private; regenerate the keys if it is ever made public.
-- **Tests:** `python3 -m unittest discover -s tests`.
-- **End-to-end records:**
-  - `tests/e2e/M2-build-tests.md`: live engine checks;
-  - `tests/e2e/M2-deep-run.md`: a full Deep run and the fixes it drove.
+## How this was built
+
+I designed the system, wrote the specifications and acceptance checks, and directed and reviewed the work. Claude Code wrote the code, and the commit trailers show it. The suite has 962 test functions in 60 files, standard library only: `python3 -m unittest discover -s tests`.
+
+## Install
+
+```
+git clone https://github.com/danicode12/biz-research ~/.claude/skills/biz-research
+```
+
+Then tell Claude Code to read [`INSTALL.md`](INSTALL.md) and follow it. It needs Python 3.10 or newer and free Census and FRED keys. To use it: `/biz-research <your question>`.
+
+Licence: MIT

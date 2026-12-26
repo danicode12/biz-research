@@ -1,4 +1,4 @@
-"""T3 (blueprint §7.3): the six depth-stage plan flag lines, parsed into plan.json, and the model map."""
+"""T3: the six depth-stage plan flag lines, parsed into plan.json, and the model map."""
 import contextlib
 import io
 import json

@@ -1,4 +1,4 @@
-"""D9 red-team fixture (blueprint v4 T15): a small depth run whose analysis plants known flaws, built from rows of a
+"""D9 red-team fixture (T15): a small depth run whose analysis plants known flaws, built from rows of a
 real ledger, and the scorer that checks a live depth red team's three lines against the planted key.
 
   python3 tests/tools/redteam_fixture.py build SRC_RUN DEST_PARENT [--heldout FILE]

@@ -22,7 +22,7 @@ QUOTES = {"r01-008": "1.28% of claims in Claude-generated memos were refuted",
 
 
 def source_run(d):
-    """A stand-in for the superhuman ledger: one shard per row, each with its snapshot."""
+    """A stand-in for the source ledger: one shard per row, each with its snapshot."""
     src = Path(d) / "src"
     (src / "sources").mkdir(parents=True)
     (src / "evidence").mkdir(parents=True)

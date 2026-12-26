@@ -27,7 +27,7 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 TERMINAL = {"complete", "not_found", "blocked"}
 MAX_ATTEMPTS = 3
 LOCK_STALE_S = 6 * 3600  # only for an owner whose process cannot be checked
-PILOT_MIN = 5  # a template with this many jobs runs a pilot first (spec 4.2)
+PILOT_MIN = 5  # a template with this many jobs runs a pilot first
 ADMIT_CAP = {"quick": 5, "deep": 25, "campaign": 250}  # new jobs per gap-finder round; the rest wait a round
 ADMIT_TYPES = ("collect", "estimate")
 COUNT_KEYS = ("searches", "fetched", "firecrawl_searches", "firecrawl_scrapes")  # a budget and a result's counts share them
@@ -485,7 +485,7 @@ def launchable(run, now=None):
         t = specs[j]["type"]
         if (t in ("write", "grade") and others) or (t == "grade" and writing):
             held.add(j)
-    if (run / "depth" / "void.json").exists():  # a void depth question never ships a memo (blueprint R2)
+    if (run / "depth" / "void.json").exists():  # a void depth question never ships a memo
         held |= {j for j in ready if specs[j]["type"] in ("write", "grade")}
     writers = {j for j in ready if specs[j]["type"] in ("write", "grade")}
     if writers and flags(run).get("depth") == "v1":

@@ -1,4 +1,4 @@
-"""T7 (blueprint §7.3) and the Fable-session stop (P2): the preflight refuses a depth run with confidential local
+"""T7 and the Fable-session stop (P2): the preflight refuses a depth run with confidential local
 items or on a Fable session, at the start and at every resume, and no job path ever refuses anything."""
 import json
 import sys

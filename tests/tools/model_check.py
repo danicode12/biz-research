@@ -1,4 +1,4 @@
-"""D9's transcript-vs-log model check (blueprint T4, §6). waves.jsonl logs each job's exact model ID (`models`);
+"""D9's transcript-vs-log model check (T4). waves.jsonl logs each job's exact model ID (`models`);
 engine/wave.js hands agent() that ID's alias (opus, sonnet, haiku, fable), and the agent's transcript records the model
 the alias resolved to. A job passes when its transcript model is the logged exact ID (an optional date suffix
 allowed); a transcript in the same family but another version is alias drift, a different family a mismatch, and a

@@ -4,3 +4,8 @@ __pycache__/
 .DS_Store
 .claude-plugin/types/
 config/local.json
+config/shared-keys.env
+.env
+research/
+*.log
+.pytest_cache/

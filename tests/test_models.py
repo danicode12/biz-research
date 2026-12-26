@@ -1,4 +1,4 @@
-"""T4 (blueprint §7.3): with a Models line every agent job carries an exact model ID; a spec with no model still
+"""T4: with a Models line every agent job carries an exact model ID; a spec with no model still
 launches, on the map's model; a done spec is never rewritten."""
 import csv
 import json

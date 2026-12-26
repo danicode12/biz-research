@@ -14,7 +14,7 @@ import depth_fixture as fx
 import depth_io as dio
 import depth_rank
 
-Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc (blueprint §3)
+Q2_NA = {"Q2": {"na": True, "rows": ["calc-001"],  # the bridge calc
                "why": "residential universe: Q2 applies only to commercial cards"}}
 Q2_PASS = {"Q2": {"pass": True, "rows": ["calc-002"], "why": "ties to the carried total"}}
 FUNDS = [{"fund": f"Fund {x}", "led": True, "row": r} for x, r in (("A", "c01-001"), ("B", "c01-003"), ("C", "c02-002"))]
@@ -560,7 +560,8 @@ REAL = Path(__file__).resolve().parent / "fixtures" / "depth" / "analyses"
 
 class RealCitationFormsTest(unittest.TestCase):
     """Review C1: real analyses cite rows in parentheses, bare and as ranges, not in brackets. Copies of the M2
-    termite a01 and the superhuman a01 (never written in place)."""
+    termite a01 (a real run's analysis) and of discovery-a01.md, a synthetic analysis with the layout and citation
+    forms of a real discovery-question analysis (never written in place)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

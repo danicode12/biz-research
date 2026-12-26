@@ -1,8 +1,10 @@
 # M1 end-to-end Quick run (acceptance)
 
+> Development record, lightly edited for publication. It reports the first full Quick-tier run (2026-11-08) and the defects it found. The archived run folders and review files it cites (`scratch/...`, `/tmp/...`) are not in this repository, and commit ids refer to the private development history. "Owner" means the author, who ran the session; "controller" is the Claude Code session that coordinated the build; "Task 22" and "Task 23" are steps of the build plan, which is not published. In the memo, one small local firm is named by a label ("Firm O").
+
 **Question:** "Is the pest control market in Puerto Rico growing, and how big is it? Quick tier."
-**Run folder:** `research/2026-11-08-pr-pest-control-market`. It ran in the scratch project `/tmp/bizr-e2e`, and a full copy is archived in the workspace at `scratch/e2e-runs/2026-11-08-m1-quick/`.
-**Host:** the VS Code extension. The skill was linked from the dev repo (`~/.claude/skills/biz-research`), and `setup.py verify` passed every check.
+**Run folder:** `research/2026-11-08-pr-pest-control-market`. It ran in a scratch project, `/tmp/bizr-e2e`; the archived copy (`scratch/e2e-runs/2026-11-08-m1-quick/`) is outside this repository.
+**Host:** the VS Code extension. The skill was linked from the development clone (`~/.claude/skills/biz-research`), and `setup.py verify` passed every check.
 **Code:** m1-foundation at 52c09f6. The final-review fixes (52c09f6..2b27e1d) landed after the run. The deliverable was re-checked with them, below.
 **Deliverable:** [2026-11-08-pr-pest-control-memo.md](2026-11-08-pr-pest-control-memo.md) (4,418 words).
 

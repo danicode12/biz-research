@@ -1,4 +1,4 @@
-"""Pre-trial depth check helpers (blueprint v4 §6.3). It only computes; the live steps are in the build plan's H1 runbook.
+"""Pre-trial depth check helpers. It only computes; the live steps were run by hand (docs/evaluation.md has the record).
 
   precheck.py filter ITEMS.json PRODUCED.json [--keep 5]     the sealed key's items no plain sample produced
   precheck.py normalize MEMO.md OUT.md                         strip process artefacts; OUT.md.map.json maps paragraphs
@@ -34,7 +34,7 @@ SENTENCE = re.compile(r"((?<=[.!?])\s+)")
 BLOCK_START = re.compile(r"[ \t]*(?:#{1,6} |[-*+] |\d+[.)] )")  # a heading or a list item starts its own line
 HEADING = re.compile(r"[ \t]*#{1,6} ")
 RUN_LINE = re.compile(r"[ \t]*_Run .*_[ \t]*")  # the memo's "_Run <run>, <date>. ..._" line names the arm folder
-ARM_PATH = re.compile(r"`?\S*/arm-[A-Za-z]\b[^\s`]*`?")  # a quoted path through the H1 project folder $H/arm-<X>
+ARM_PATH = re.compile(r"`?\S*/arm-[A-Za-z]\b[^\s`]*`?")  # a quoted path through the trial's project folder $H/arm-<X>
 ARMS = ("A", "B", "C")
 # depth_io.credit_origin minus "decoy" (copied: the tool stays stdlib-only). Verification origins (referee:*, redteam,
 # reconcile, assumption, unknown) and the consensus control never earn key credit.

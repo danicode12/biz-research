@@ -1,5 +1,5 @@
-"""The deterministic memo checks of a depth run (blueprint v4 R2 'Grader depth check', §4 grader refusals,
-'Regulation in the core'), and the grade rule that makes them count: a grade of a memo they flag must fail it."""
+"""The deterministic memo checks of a depth run (the grader's depth check, the grader refusals,
+regulation in the core), and the grade rule that makes them count: a grade of a memo they flag must fail it."""
 import re
 from collections import Counter
 from pathlib import Path

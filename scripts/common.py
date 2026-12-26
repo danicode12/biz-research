@@ -17,10 +17,13 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 KEYS_FILE = SKILL_DIR / "config" / "shared-keys.env"
+KEYS_PLACEHOLDER = "PASTE_YOUR_KEY_HERE"  # the value in config/shared-keys.env.example: counts as no key
+KEYS_HELP = ("copy config/shared-keys.env.example to config/shared-keys.env and paste your own free key there, "
+             "or set it in ~/.claude/settings.json \"env\"")
 
 
 def load_keys(path=KEYS_FILE):
-    """The shared keys file as a dict; the environment wins per key."""
+    """The keys file as a dict; the environment wins per key. Empty and placeholder values are left out."""
     keys = {}
     p = Path(path)
     if p.exists():
@@ -28,7 +31,8 @@ def load_keys(path=KEYS_FILE):
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                keys[k.strip()] = v.strip()
+                if v.strip() and v.strip() != KEYS_PLACEHOLDER:
+                    keys[k.strip()] = v.strip()
     for k in keys:
         if os.environ.get(k):
             keys[k] = os.environ[k]
@@ -217,7 +221,7 @@ def is_deliverable(c):
     return c.get("kind") == "deliverable" or (c.get("item") or c.get("id")) in DELIVERABLE_ITEMS
 
 PLAN_DEFAULTS = {"tier": "quick", "wave_cap": None, "usage_per_job": 1.0, "carry": None, "gap_cap": 40}
-# The depth-stage plan flags (blueprint §0). plan.json has a key only when PLAN.md has its line (run_init.parse_flags),
+# The depth-stage plan flags. plan.json has a key only when PLAN.md has its line (run_init.parse_flags),
 # so a baseline plan.json and plan_params() are unchanged; flags() reads them over these defaults.
 FLAG_DEFAULTS = {"depth": None, "models": None, "firecrawl": "on", "question_types": None, "weekly_windows": 6,
                  "materiality": 25.0}
@@ -302,7 +306,7 @@ def upgraded(run):
     return bool(plan_flags(run)) or (run_dir(run) / PRIOR_IDS).is_file()
 
 
-# Exact model IDs (blueprint §6). An alias in a spec or on the Models line resolves to its ID.
+# Exact model IDs. An alias in a spec or on the Models line resolves to its ID.
 MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5",
              "fable": "claude-fable-5-2"}
 DEFAULT_MODEL_MAP = {"default": MODEL_IDS["opus"], "roles": {}, "fable_session": False}  # depth v1 with no Models line

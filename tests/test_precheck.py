@@ -1,4 +1,4 @@
-"""§6.3 pre-trial check helpers (H1): key filter, normalizer, seeded labels, pre-registration seal, the pass rule and
+"""Pre-trial check helpers: key filter, normalizer, seeded labels, pre-registration seal, the pass rule and
 attribution by origin. The gate fails closed: a malformed input refuses rather than passes."""
 import contextlib
 import io

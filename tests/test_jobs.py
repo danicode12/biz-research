@@ -816,7 +816,7 @@ class VerifyBatchesTest(unittest.TestCase):
         claims = sorted(c for j in jobs.verify_batches(self.run) for c in self.claims(j)["claims"])
         self.assertEqual(claims, sorted([f"{gap}-001", f"{fix}-001"]))  # an optional item's ordinary row waits
 
-    # Task 10 review (I9): a campaign's capped gap jobs feed decisions or driver inputs (spec §5.5): their rows get verified
+    # Task 10 review (I9): a campaign's capped gap jobs feed decisions or driver inputs: their rows get verified
     def test_rows_of_campaign_gap_jobs_are_load_bearing(self):
         gap = jobs.new_job(self.run, "collect", {"question": "q", "key": "gap:P1.1.1:1", "items": ["K05"]})
         with (self.run / "ledger.csv").open("w", newline="") as f:

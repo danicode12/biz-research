@@ -1,5 +1,7 @@
 # M2 live build-time tests (Task 22)
 
+> Development record, lightly edited for publication. It reports live tests of the wave engine, the usage pause and the fetch ladder, run by hand in one Claude Code session. The archived run folders and review files it cites (`scratch/...`, `/tmp/...`) are not in this repository, and commit ids refer to the private development history. "Owner" means the author, who ran the session; "controller" is the Claude Code session that coordinated the build; "Task 22" and "Task 23" are steps of the build plan, which is not published.
+
 Project `/tmp/bizr-m2`. Claude Code 2.1.319 (VS Code extension, native binary). Date 2026-11-08.
 
 | Test | Time (local) | Result | Evidence | Follow-up |

@@ -16,6 +16,22 @@ CBP = '[["ESTAB","EMP","PAYANN","NAICS2017_LABEL","NAICS2017","state"],\n["90","
 
 
 class ParseTest(unittest.TestCase):
+    def setUp(self):  # the tests need no real key: config/shared-keys.env is not in the repository
+        patcher = mock.patch.object(govdata, "key", return_value="TESTKEY")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_keyed_pull_without_its_key_fails_cleanly_before_any_request(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(govdata, "key", return_value=None), \
+                mock.patch.object(govdata, "_get") as get:
+            for recipe, params, name in (("cbp", ["--year", "2022", "--naics", "561710"], "CENSUS_API_KEY"),
+                                         ("fred", ["--series", "PRUR"], "FRED_API_KEY")):
+                with self.assertRaises(SystemExit) as e:  # a message, not a stack trace
+                    govdata.main(["pull", str(Path(d) / "run"), "d02", recipe, *params])
+                self.assertIn(f"DataError: {name} is not set", str(e.exception.code))
+                self.assertIn("config/shared-keys.env.example", str(e.exception.code))
+            get.assert_not_called()
+
     def test_parse_qcew(self):
         self.assertEqual(govdata.parse_qcew(QCEW)["qtrly_estabs"], "92")
 

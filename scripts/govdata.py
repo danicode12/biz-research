@@ -1,7 +1,9 @@
 """Official data pulls with provenance. Each pull saves the raw response under sources/ and adds evidence rows.
 
 Recipes: qcew (BLS, keyless), cbp (Census, needs CENSUS_API_KEY), fred (St. Louis Fed, needs FRED_API_KEY).
-Keys come from the environment, falling back to config/shared-keys.env. Keys never enter the ledger."""
+Keys come from the environment, falling back to config/shared-keys.env (your copy of
+config/shared-keys.env.example). A keyed recipe without its key fails with a DataError before any request.
+Keys never enter the ledger."""
 import argparse
 import csv
 import io
@@ -9,13 +11,21 @@ import json
 import sys
 import urllib.parse
 
-from common import key, run_dir
+from common import KEYS_HELP, key, run_dir
 from fetch import http_get, save
 from ledger_add import add, job_items
 
 
 class DataError(RuntimeError):
     pass
+
+
+def need_key(name):
+    """This project's key for a keyed recipe, or a DataError that says how to add one."""
+    k = key(name)
+    if not k:
+        raise DataError(f"{name} is not set: {KEYS_HELP}")
+    return k
 
 
 def qcew_url(year, qtr, industry):
@@ -37,7 +47,7 @@ def cbp_url(year, naics, state="72", with_key=True):
     v = cbp_naics_var(year)
     q = {"get": f"ESTAB,EMP,PAYANN,{v}_LABEL", "for": f"state:{state}", v: naics}
     if with_key:
-        q["key"] = key("CENSUS_API_KEY") or ""
+        q["key"] = need_key("CENSUS_API_KEY")
     return f"https://api.census.gov/data/{year}/cbp?" + urllib.parse.urlencode(q)
 
 
@@ -52,7 +62,7 @@ def parse_cbp(text):
 def fred_url(series, with_key=True):
     q = {"series_id": series, "file_type": "json", "sort_order": "desc", "limit": 12}
     if with_key:
-        q["api_key"] = key("FRED_API_KEY") or ""
+        q["api_key"] = need_key("FRED_API_KEY")
     return "https://api.stlouisfed.org/fred/series/observations?" + urllib.parse.urlencode(q)
 
 

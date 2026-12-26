@@ -11,7 +11,7 @@ import jobs
 from common import log_event, owner_paused, parse_iso, plan_params, read_jsonl, research_root, run_dir, set_active
 from setup import host_warnings
 
-THRESHOLD = 95.0                    # no window may be projected past this % (spec 11)
+THRESHOLD = 95.0                    # no window may be projected past this %
 STALE_S = 900                       # the mod rewrites the file every 60 s; older means it is not running
 RESOLUTION = 1.0                    # added to each measured rise: an overestimate, so a 2-job pilot never measures as free
 RESUME_DELAY = timedelta(minutes=5)  # wait this long after a window resets
@@ -123,7 +123,7 @@ def per_job_cost(run, window, estimate):
     return min(sum(p for p, _ in pairs) / sum(n for _, n in pairs) if pairs else estimate, MAX_COST)
 
 
-EFFORT_MIN_JOBS = 8  # finished jobs per effort level before a factor is reported (blueprint §6, P7)
+EFFORT_MIN_JOBS = 8  # finished jobs per effort level before a factor is reported (P7)
 
 
 def effort_factor(run, window="five_hour"):

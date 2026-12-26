@@ -1,6 +1,6 @@
 # Sources: search routing, access ladder, reliability
 
-## Search routing (owner decision 2026-11-07; blind eval of 24 queries)
+## Search routing (from a blind comparison of 24 queries, 2026-11-07)
 - Built-in **WebSearch on every query**: it is free, has no rate limit, and returns a different index from Firecrawl (only 11 of ~460 URLs overlapped).
 - **Also Firecrawl search** (`firecrawl_search`, limit 10) when:
   1. the query is Spanish or Puerto-Rico-local (Firecrawl won 9 of 12 there);
@@ -9,7 +9,7 @@
 - English PR-statistics queries: built-in first (it surfaces Instituto de Estadísticas and Junta de Planificación better).
 - Budget: Firecrawl Hobby gives 5,000 credits/month and 100 requests/min. A search costs ~2 credits. PLAN.md sets the run's budget. On a 429 or when credits run out, continue on built-in only and note it in result.json. **Never record "not found" because a tool was throttled.**
 
-## Access ladder (owner decision: any legitimate way)
+## Access ladder (any legitimate way)
 Order: curl → jina → firecrawl → firecrawl stealth → playwright (owner logins) → wayback → alternate copies.
 1. `fetch.py get RUN <job> '<url>'`: curl (a PDF becomes text on this machine, through pdftotext or the venv's pdfplumber), then Jina Reader. Without `JINA_API_KEY`, Jina is paced to about 20 reads a minute across this project's agents: a read that would wait more than 30 s moves down the ladder. A 429 is retried once after its Retry-After.
 2. `firecrawl_scrape`, saved with `fetch.py save RUN <job> '<url>' --rung firecrawl`: the skill's mod captured the tool's raw output. A large result that Claude Code saved to a file is saved with `--from <that file>`. Without a capture, save the exact output to `RUN/searchlog/tmp-<job>.md` and add `--from RUN/searchlog/tmp-<job>.md`. `save` refuses block pages unless `--force`.
