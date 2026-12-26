@@ -1,6 +1,6 @@
 ---
 name: biz-research
-description: Rigorous business research in Claude Code - market and trend analysis ("is X growing, will it keep growing?"), growth strategy for a specific business, and acquisition evaluation. Interviews the user, writes a plan they approve once, then researches autonomously with parallel agents, cited and independently verified evidence, and a decision memo. Use when the user says "research ...", "/biz-research" or "continue biz-research <run>", or asks a business question that needs sourced evidence rather than an opinion.
+description: Rigorous business research in Claude Code - market and trend analysis ("is X growing, will it keep growing?"), growth strategy for a specific business, and other business decisions. Interviews the user, writes a plan they approve once, then researches autonomously with parallel agents, cited and independently verified evidence, and a decision memo. Use when the user says "research ...", "/biz-research" or "continue biz-research <run>", or asks a business question that needs sourced evidence rather than an opinion.
 ---
 
 # biz-research
@@ -45,7 +45,7 @@ Follow `references/sizing.md` (AskUserQuestion, at most 4 questions per call, 1â
 - Fill RUN/BRIEF.md in the owner's words.
 
 ## 2. Plan
-- Pick the question type and load the playbook(s): `playbooks/market-trend.md`, `growth.md`, `general.md`, plus `geo-pr.md` for Puerto Rico. Acquisition questions use `general.md` until `playbooks/acquisition.md` ships (M3); PLAN.md's assumptions say so.
+- Pick the question type and load the playbook(s): `playbooks/market-trend.md`, `growth.md`, `general.md`, plus `geo-pr.md` for Puerto Rico. Acquisition questions use `general.md` until `playbooks/acquisition.md` ships (it is not included in this release); PLAN.md's assumptions say so.
 - Fill RUN/PLAN.md. It must include:
   - the key questions;
   - the answers that would change the recommendation (the owner's facts from the interview, with their answers);

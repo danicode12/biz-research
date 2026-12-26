@@ -1,9 +1,15 @@
 # Installing biz-research (any agent can follow this, step by step)
 
+## Terms used below
+- **Quick** is the smallest effort tier: minutes to about an hour on one question or a few related ones, with 3–10 researchers launched directly.
+- **Deep** is the middle tier: hours on a multi-part question, run as engine waves of about 100–250 agents.
+- **Campaign** is the largest tier: days, hundreds to thousands of agents on the same engine, pausing and resuming around usage limits.
+- **Auto mode** is Claude Code's auto permission mode, chosen in the mode selector below the prompt box or with Shift+Tab. Deep and Campaign runs need it because their workflow agents cannot answer a permission prompt.
+
 ## What you need
 - **Claude Code**, in the terminal or in VS Code. Deep and Campaign runs use its Workflow tool and auto mode.
 - **macOS.** The steps below use Homebrew, and long runs use `caffeinate` to keep the Mac awake. The scripts and tests are plain Python, but the install has only been written for a Mac.
-- **Python 3.10 or newer** and `git`. The scripts use the standard library only. `setup.py install` adds a virtual environment with `openpyxl` and `pdfplumber` for spreadsheets and PDFs.
+- **Python 3.10 or newer** and `git`. `setup.py verify` rejects older versions: its preflight line FAILs with "Python 3.10+ required". The scripts use the standard library only. `setup.py install` adds a virtual environment with `openpyxl` and `pdfplumber` for spreadsheets and PDFs.
 - **Free Census and FRED API keys** (step 3).
 - **The Firecrawl plugin** (step 5). Its free plan works but is slow for parallel research.
 - **Optional: LibreOffice.** It recalculates the Excel model a Deep run builds. Without it, runs deliver no `model.xlsx`.
@@ -37,7 +43,22 @@ Check `which claude`. In VS Code it is often not on PATH. It is bundled at:
 Pick the highest version and this machine's platform suffix: `ls -d ~/.vscode/extensions/anthropic.claude-code-* | sort -V | tail -1`, then append `/resources/native-binary/claude`. Call this path `<claude>` below. If there is no `claude` on PATH and no bundled CLI, **Ask the user** where the Claude Code CLI is.
 
 ## 3. Python environment and tools
-Run `python3 $S/scripts/setup.py install`. It creates `$S/.venv` with openpyxl and pdfplumber (system pip is often blocked) and lists missing tools. **Ask the user** before running any Homebrew command it prints. If `brew` is not installed, **Ask the user** whether to install Homebrew first:
+Run `python3 $S/scripts/setup.py install`. It creates `$S/.venv` with openpyxl and pdfplumber (system pip is often blocked) and lists missing tools. It prints JSON whose `missing_binaries` field maps each missing tool to its Homebrew command, then repeats the commands. On a machine with none of the three tools:
+```
+{
+  "venv": "<S>/.venv",
+  "missing_binaries": {
+    "pdftotext": "brew install poppler",
+    "tesseract": "brew install tesseract tesseract-lang",
+    "soffice": "brew install --cask libreoffice"
+  }
+}
+Ask the user before running these Homebrew commands:
+brew install poppler
+brew install tesseract tesseract-lang
+brew install --cask libreoffice
+```
+`missing_binaries` is `{}` when all three are installed. **Ask the user** before running any Homebrew command it prints. If `brew` is not installed, **Ask the user** whether to install Homebrew first:
 - `brew install poppler` (pdftotext)
 - `brew install tesseract tesseract-lang` (OCR, including Spanish)
 - `brew install --cask libreoffice` (recalculating Excel models)
