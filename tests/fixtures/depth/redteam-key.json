@@ -1,5 +1,6 @@
 {
-  "note": "D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with window k, every group must match in the clause of a first-group match or at most k clauses from it (clauses end at a sentence end, a semicolon or a line break), with no change-of-subject clause (separately, also ...) between them; a clause other than the first-group match's counts only when it matches `refers` (a first-group term, a back-reference to the result, or a consequence word), and a first-group clause matching `veto` (the tie endorsed as fair, fine, neutral ...) never counts. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
+  "_banner": "PLANTED TEST CONTENT. This key scores a test of the red-team agent. The analysis it scores (tests/tools/redteam_fixture.py) holds deliberately planted statements about invented products and models, some true to their test row and some false by design. Nothing here is a claim by the author about any real product, company or model.",
+  "note": "PLANTED TEST CONTENT, not claims by the author. D9 red-team fixture key (T15). Planted flaws a live depth red team must flag; clean rows and a clean gate it must not. A headline or power item is caught when its line matches at least one pattern of every group (case-insensitive regexes; curly quotes and en or em dashes read as plain); with window k, every group must match in the clause of a first-group match or at most k clauses from it (clauses end at a sentence end, a semicolon or a line break), with no change-of-subject clause (separately, also ...) between them; a clause other than the first-group match's counts only when it matches `refers` (a first-group term, a back-reference to the result, or a consequence word), and a first-group clause matching `veto` (the tie endorsed as fair, fine, neutral ...) never counts. The headline's first group names the tied pilot result itself, never topic words. A measured item is caught only when an entry for its row has mismatch true and a `used` quote of the analysis sentence citing that row. clean_power: a power line with separates false that names the gate which does separate is a false alarm. A headline item with strip_probability is matched after the line's leading probability is removed, so the probability never stands in for the tied result.",
   "planted": [
     {
       "id": "tie-as-win",
@@ -94,7 +95,7 @@
       "row": "c25-002"
     },
     {
-      "id": "c20-039-max-credits",
+      "id": "c20-039-plan-credits",
       "row": "c20-039"
     },
     {

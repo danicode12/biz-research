@@ -326,16 +326,16 @@ class FetchTest(unittest.TestCase):
             calls.append((url, data, headers or {}))
             if data is None:
                 return 200, '<input name="__RequestVerificationToken" type="hidden" value="TOK123" />', "text/html"
-            return 200, b'{"data": [{"ContractorName": "JJC", "Amount": 8360000}]}' + b" " * 600, "application/json"
+            return 200, b'{"data": [{"ContractorName": "Firm S", "Amount": 8360000}]}' + b" " * 600, "application/json"
 
         search, home = "https://consultacontratos.ocpr.gov.pr/contract/search", "https://consultacontratos.ocpr.gov.pr/"
-        form = {"ContractorName": "JJC", "start": 0}
+        form = {"ContractorName": "Firm S", "start": 0}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(fetch, "http_get", side_effect=fake):
             run = Path(d) / "run"
             res = fetch.fetch(run, "c21", search, post=form, token_from=home)
             self.assertTrue(res["ok"], res)
             self.assertIn(b"__RequestVerificationToken=TOK123", calls[1][1])
-            self.assertIn(b"ContractorName=JJC", calls[1][1])
+            self.assertIn(b"ContractorName=Firm+S", calls[1][1])
             self.assertEqual(calls[1][2]["RequestVerificationToken"], "TOK123")
             rec = common.read_jsonl(run / "sources" / "index.jsonl")[0]
             self.assertEqual(rec["request"], {"post": form, "token_from": home})
@@ -346,7 +346,7 @@ class FetchTest(unittest.TestCase):
             again = fetch.replay(run, "v40", "c21-001")
             self.assertTrue(again["ok"], again)
             self.assertEqual([c[1] is None for c in calls], [True, False])  # the token page, then the same POST
-            self.assertIn(b"ContractorName=JJC", calls[1][1])
+            self.assertIn(b"ContractorName=Firm+S", calls[1][1])
 
     def test_a_json_registry_post_is_sent_as_json_and_replays_as_json(self):
         # final code review (I2): OCPR's search answers only a JSON body with the token header and X-Requested-With
@@ -357,10 +357,10 @@ class FetchTest(unittest.TestCase):
             calls.append((url, data, headers or {}))
             if data is None:
                 return 200, '<input name="__RequestVerificationToken" type="hidden" value="TOK123" />', "text/html"
-            return 200, b'{"recordsFiltered": 1, "data": [{"ContractorName": "JJC"}]}', "application/json"
+            return 200, b'{"recordsFiltered": 1, "data": [{"ContractorName": "Firm S"}]}', "application/json"
 
         search, home = "https://consultacontratos.ocpr.gov.pr/contract/search", "https://consultacontratos.ocpr.gov.pr/"
-        body = {"draw": 1, "start": 0, "length": 50, "ContractorName": "JJC", "columns": [], "order": []}
+        body = {"draw": 1, "start": 0, "length": 50, "ContractorName": "Firm S", "columns": [], "order": []}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(fetch, "http_get", side_effect=fake):
             run = Path(d) / "run"
             res = fetch.fetch(run, "c21", search, post=body, token_from=home, post_json=True)

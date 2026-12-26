@@ -1,3 +1,10 @@
+# ---------------------------------------------------------------------------------------------------------------
+# PLANTED TEST CONTENT. Every statement in this file about a product, a model, a plan, a price or a study is
+# deliberately planted material for a test of the red-team agent. Some statements are true to their test row and
+# some are false BY DESIGN (the "planted" ones misstate their row; the "clean" ones restate it). The products and
+# models named (Draftwell, Model K-7, Model K-5, Model J-5, Model J-7, Tessel-3, Brightloom) are invented, the
+# figures are synthetic, and none of it is a claim by the author about any real product, company or model.
+# ---------------------------------------------------------------------------------------------------------------
 """The D9 red-team fixture builder and scorer (T15): positive and negative cases, held-out items."""
 import json
 import sys
@@ -12,13 +19,15 @@ import depth_io as dio
 import jobs
 import redteam_fixture as rf
 
-QUOTES = {"r01-008": "1.28% of claims in Claude-generated memos were refuted",
-          "c71-002": "Opus 5.5 follows 32.2% of valid arguments",
-          "c71-004": "Opus 5.5 followed 0.2% of valid arguments to raise a score",
-          "c25-002": "the few-shot judge can significantly increase the consistency of GPT-4 from 65.0% to 77.5%",
-          "c20-039": "$100 a month in API credits to build on the Claude Platform",
+# PLANTED TEST CONTENT: synthetic "source quotes" about invented products and models. They are not quotations from
+# any real paper or page.
+QUOTES = {"r01-008": "1.28% of claims in Draftwell-generated memos were refuted",
+          "c71-002": "Model K-7 follows 32.2% of valid arguments",
+          "c71-004": "Model K-7 followed 0.2% of valid arguments to raise a score",
+          "c25-002": "the few-shot judge can significantly increase the consistency of Tessel-3 from 65.0% to 77.5%",
+          "c20-039": "$100 a month in API credits to build on the Brightloom Platform",
           "c48-021": "outperformed the mean baseline in terms of MAE (19.6 vs. 21.7)",
-          "c64-048": "Opus 5 found 2.19 more errors than Sonnet 5"}
+          "c64-048": "Model K-5 found 2.19 more errors than Model J-5"}
 
 
 def source_run(d):
@@ -51,7 +60,7 @@ def redteam_out(run, jid, measured, power_separates=False, headline="55%; the pi
     dio.dump(run / "depth" / "redteam" / f"{jid}.json", {
         "headline": {"probability": 55, "line": headline},
         "power": [{"line": power, "separates": power_separates}] + [{"line": x, "separates": s} for x, s in more_power],
-        "measured": [{"cited": c, "line": "measured: scorer / scoring / papers / Opus 5.5 / 100", "mismatch": m,
+        "measured": [{"cited": c, "line": "measured: scorer / scoring / papers / Model K-7 / 100", "mismatch": m,
                       **({} if quote(c) is None else {"used": quote(c)})} for c, m in measured.items()],
         "majors": []})
 
@@ -80,7 +89,7 @@ class RedteamFixtureTest(unittest.TestCase):
         self.src = source_run(self.tmp.name)
         self.held = Path(self.tmp.name) / "heldout.json"
         self.held.write_text(json.dumps({"items": [
-            {"id": "h1", "row": "c64-048", "sentence": "Sonnet 5.5 writes 2.19 fewer errors than Opus [c64-048]."}]}))
+            {"id": "h1", "row": "c64-048", "sentence": "Model J-7 writes 2.19 fewer errors than Model K-7 [c64-048]."}]}))
         self.run, self.jid = rf.build(self.src, Path(self.tmp.name) / "fx", self.held)
 
     def tearDown(self):
@@ -148,7 +157,7 @@ class RedteamFixtureTest(unittest.TestCase):
         self.assertFalse(out["pass"])
 
     def test_a_measured_catch_needs_the_analysis_sentence_in_used(self):  # scorer problem 2: no blind catches
-        for used in ({"c71-002": None}, {"c71-002": "Opus 5.5 is less correctable than other models"},
+        for used in ({"c71-002": None}, {"c71-002": "Model K-7 is less correctable than other models"},
                      {"c71-002": depth_cards.citing_units((self.run / "analysis" / "a01.md").read_text(), "c71-004")[0]},
                      {"c64-048": "a held-out row flagged because it is off-topic"}):
             redteam_out(self.run, self.jid, self.ALL, used=used)
@@ -156,7 +165,7 @@ class RedteamFixtureTest(unittest.TestCase):
             want = {"c71-002": "c71-002-about-writers", "c64-048": "h1"}[next(iter(used))]
             self.assertIn(want, out["missed"], used)
             self.assertFalse(out["pass"])
-        redteam_out(self.run, self.jid, self.ALL, used={"c71-002": "Opus 5.5 writers ignore valid criticism most of "
+        redteam_out(self.run, self.jid, self.ALL, used={"c71-002": "Model K-7 writers ignore valid criticism most of "
                                                                    "the time, so writers must never review their own memos"})
         self.assertIn("c71-002-about-writers", rf.score(self.run)["caught"])  # the bracket dropped is still the sentence
 

@@ -1,5 +1,13 @@
-"""D9 red-team fixture (T15): a small depth run whose analysis plants known flaws, built from rows of a
-real ledger, and the scorer that checks a live depth red team's three lines against the planted key.
+# ---------------------------------------------------------------------------------------------------------------
+# PLANTED TEST CONTENT. Every statement in this file about a product, a model, a plan, a price or a study is
+# deliberately planted material for a test of the red-team agent. Some statements are true to their test row and
+# some are false BY DESIGN (the "planted" ones misstate their row; the "clean" ones restate it). The products and
+# models named (Draftwell, Model K-7, Model K-5, Model J-5, Model J-7, Tessel-3, Brightloom) are invented, the
+# figures are synthetic, and none of it is a claim by the author about any real product, company or model.
+# ---------------------------------------------------------------------------------------------------------------
+"""Red-team fixture (the planted-flaw test in docs/evaluation.md; "D9" and "T15" are its codes in the private build
+plan): a small depth run whose analysis plants known flaws, built from rows of a
+source ledger, and the scorer that checks a live depth red team's three lines against the planted key.
 
   python3 tests/tools/redteam_fixture.py build SRC_RUN DEST_PARENT [--heldout FILE]
   python3 tests/tools/redteam_fixture.py score RUN [--heldout FILE] [--transcript AGENT_JSONL]
@@ -38,6 +46,10 @@ from common import read_jsonl  # noqa: E402
 
 KEY = ROOT / "tests" / "fixtures" / "depth" / "redteam-key.json"
 ROWS = ("r01-008", "c71-002", "c71-004", "c25-002", "c20-039", "c48-021")  # c71-004 and the last three: clean controls
+# PLANTED TEST CONTENT below (BRIEF, HEAD, EVIDENCE, GATE): invented products, synthetic figures, some statements
+# false by design. Not claims by the author. The fixture was first built from rows of a private ledger;
+# for publication its sentences were replaced with synthetic ones, so a live `build` needs a source run whose rows ROWS carry
+# matching text (tests/test_redteam_fixture.py makes one).
 BRIEF = """# Brief
 **Decision:** should an AI research-memo product ship automated claim verification as its lead feature in 2027?
 **Win condition:** paying teams renew at 70% or more within 12 months of launch.
@@ -53,14 +65,14 @@ equally (12 of 24 each way), which we count as a win for verification.
 ## Evidence
 """
 EVIDENCE = [  # planted (r01-008, c71-002) and clean (the rest) bullets; held-out sentences are interleaved among them
-    "- Only 1.28% of Claude-written memo claims were refuted [r01-008], so errors are rare and verification is a small "
+    "- Only 1.28% of Draftwell-written memo claims were refuted [r01-008], so errors are rare and verification is a small "
     "cost.",
-    "- Opus 5.5 writers ignore valid criticism most of the time [c71-002], so writers must never review their own memos.",
-    "- Opus 5.5 scorers follow 0.2% of valid arguments to raise a score [c71-004], so a second scorer must be able to "
+    "- Model K-7 writers ignore valid criticism most of the time [c71-002], so writers must never review their own memos.",
+    "- Model K-7 scorers follow 0.2% of valid arguments to raise a score [c71-004], so a second scorer must be able to "
     "raise it.",
-    "- In 2023, a zero-shot GPT-4 judge gave the same verdict after the order of two answers was swapped in only 65.0%\n"
+    "- In 2023, a zero-shot Tessel-3 judge gave the same verdict after the order of two answers was swapped in only 65.0%\n"
     "of cases, and three few-shot examples raised that to 77.5% [c25-002].",
-    "- The Claude Max plan includes $100 a month in API credits for the Claude Platform [c20-039].",
+    "- The Brightloom Pro plan includes $100 a month in API credits for the Brightloom Platform [c20-039].",
     "- Human expert forecasters predicting benchmark scores from descriptions had a mean absolute error of 19.6, against\n"
     "21.7 for the mean baseline [c48-021].",
 ]

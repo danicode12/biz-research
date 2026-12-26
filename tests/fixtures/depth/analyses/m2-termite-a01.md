@@ -136,7 +136,7 @@ The sourced inputs are the 2026 ticket of $6,629 (calc-075), the renewal ratio o
 | Bull | $331,625 (calc-099) | $689,311 (calc-100) | +$228,997 (calc-101) | 14.5% (calc-102) | very unlikely (5–20%), ~15% |
 
 - The break-even pace is 10.4 new jobs a year (calc-103).
-- The bull case needs a regional public award or a multi-award ASG position. Rentokil and JJC hold those today (c34-001, c34-004, c34-007), which is why its probability is low.
+- The bull case needs a regional public award or a multi-award ASG position. Rentokil and Firm S hold those today (c34-001, c34-004, c34-007), which is why its probability is low.
 
 ### Model outputs (deliverables/model.xlsx)
 calc-084 seg_td_2026 · calc-085 seg_bu_2026 · calc-086 gap_ratio · calc-087 td_implied_rate · calc-088/089/090 seg_2029 med/low/high · calc-091..094 bear · calc-095..098 base · calc-099..102 bull · calc-103 breakeven_jobs.
@@ -184,7 +184,7 @@ The workbook passes its checks: bottom-up exceeds top-down, the 2029 range is or
 | AEP / ASG termite rebid announced | any new rebid notice (17-047-C expired in 2021, c35-007) | ASG / OCPR | quarterly |
 
 ## Premortem: "It is 2028 and the line failed"
-- Too few jobs were won: Rentokil and JJC held the multi-award channels (c34-007, calc-067). Indicator: the owner's job pace.
+- Too few jobs were won: Rentokil and Firm S held the multi-award channels (c34-007, calc-067). Indicator: the owner's job pace.
 - Warranty callbacks ate the margin on 5–10 year guarantees (c34-008, c12-024, c13-015). Indicator: the callback rate against the US 1.9% (c13-022).
 - Public prices of $0.26–0.35 per sq ft didn't cover labor and material (c35-006, c35-009). Indicator: the gross margin on the first 10 jobs, against 45% [J].
 - Demand was smaller than the median because the concrete stock needs less work (c08-016, c29-003). Indicator: inspection-to-treatment conversion.
@@ -195,5 +195,5 @@ The workbook passes its checks: bottom-up exceeds top-down, the 2029 range is or
 - Rentokil puts NA commercial at 37% in 2025 and at 30% in 2021 (c13-012, c13-016). One is the 2025 report and the other a CEO remark; they also split termite out differently.
 - Rentokil PR had six offices in 2015 and has three now (c33-004, c33-015). That reflects consolidation.
 - Oliver's $32.5M covers the whole group, not just PR (c33-005).
-- The two figures for JJC's founding year (c21-011 vs c21-012) come from a self-claim and a SAM profile.
+- The two figures for Firm S's founding year (c21-011 vs c21-012) come from a self-claim and a SAM profile.
 - USVI awards c27-013 and c27-014 are excluded.
