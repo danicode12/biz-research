@@ -104,10 +104,16 @@ class DocsTest(unittest.TestCase):
         for must in ("git clone https://github.com/danicode12/biz-research", "setup.py install",
                      "setup.py configure", "setup.py verify", "native-binary/claude", "/mcp",
                      "plugin install firecrawl@claude-plugins-official", "python3 --version",
-                     "gh auth status", "Ask the user", "continue INSTALL.md at step",
-                     "gh auth setup-git", "skill installed at", "sort -V", "brew install gh",
-                     "which project will hold research"):
+                     "Ask the user", "continue INSTALL.md at step", "skill installed at", "sort -V",
+                     "which project will hold research", "The repo is public"):
             self.assertIn(must, text)
+
+    def test_the_install_documents_describe_a_public_repo(self):  # a clone needs no GitHub login and no invitation
+        for name in ("INSTALL.md", "README.md"):
+            text = (ROOT / name).read_text()
+            for gone in ("repo is private", "private GitHub repo", "gh auth", "gh repo clone", "brew install gh",
+                         "collaborator access"):
+                self.assertNotIn(gone, text, name)
 
     def test_ocpr_search_is_the_conductors_call(self):  # release review I1: agents' POST is refused in auto mode
         self.assertIn("never in a research agent", (ROOT / "playbooks" / "geo-pr.md").read_text())

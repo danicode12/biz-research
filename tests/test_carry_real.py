@@ -15,7 +15,7 @@ import prior
 import run_init
 import status
 import stoprule
-from carry_fixture import M1, M2, copy_real
+from carry_fixture import M1, M2, NO_ARCHIVE, copy_real
 from common import prior_ids, read_jsonl
 from resolve import load_ledger
 
@@ -42,7 +42,7 @@ def carried(case, src, frozen=False):
     case.led = load_ledger(case.crun)
 
 
-@unittest.skipUnless(M1.is_dir(), "the archived M1 run is not on this machine")
+@unittest.skipUnless(M1.is_dir(), NO_ARCHIVE)
 class CarryDeepM1Test(unittest.TestCase):  # T1
     @classmethod
     def setUpClass(cls):
@@ -101,7 +101,7 @@ class CarryDeepM1Test(unittest.TestCase):  # T1
         self.assertFalse((M1 / "local").exists())
 
 
-@unittest.skipUnless(M1.is_dir(), "the archived M1 run is not on this machine")
+@unittest.skipUnless(M1.is_dir(), NO_ARCHIVE)
 class CarryDeepM1UseTest(unittest.TestCase):  # T1 "Use": each test gets its own fresh carry
     def setUp(self):
         carried(self, M1)
@@ -168,7 +168,7 @@ class CarryDeepM1UseTest(unittest.TestCase):  # T1 "Use": each test gets its own
         self.assertTrue(wanted and wanted <= claims)
 
 
-@unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
+@unittest.skipUnless(M2.is_dir(), NO_ARCHIVE)
 class CarryDeepM2TemplateEditTest(unittest.TestCase):  # review: a template edit never revives the prior jobs
     def setUp(self):
         carried(self, M2)
@@ -194,7 +194,7 @@ class CarryDeepM2TemplateEditTest(unittest.TestCase):  # review: a template edit
         self.assertTrue(all(jobs.is_done(self.crun, j) or jobs.is_failed(self.crun, j) for j in pj))
 
 
-@unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
+@unittest.skipUnless(M2.is_dir(), NO_ARCHIVE)
 class CarryDeepM2ReadersTest(unittest.TestCase):  # final review I1, I2, I4: spec readers see only this run's jobs
     def setUp(self):
         carried(self, M2)
@@ -232,7 +232,7 @@ class CarryDeepM2ReadersTest(unittest.TestCase):  # final review I1, I2, I4: spe
             self.assertEqual((spec(j)["budget"]["firecrawl_searches"], spec(j)["budget"]["firecrawl_scrapes"]), (0, 0))
 
 
-@unittest.skipUnless(M2.is_dir(), "the archived M2 run is not on this machine")
+@unittest.skipUnless(M2.is_dir(), NO_ARCHIVE)
 class CarryFrozenM2Test(unittest.TestCase):  # T2
     @classmethod
     def setUpClass(cls):

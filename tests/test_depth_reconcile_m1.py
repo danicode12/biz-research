@@ -21,12 +21,13 @@ import jobs
 import merge
 import run_init
 
-M1 = Path(os.environ.get("BIZR_M1_RUN") or Path(__file__).resolve().parents[2] / "scratch" / "e2e-runs"
-          / "2026-11-08-m1-quick" / "2026-11-08-pr-pest-control-market")  # BIZR_M1_RUN: run it from another checkout
+from carry_fixture import M1 as ARCHIVED_M1, NO_ARCHIVE
+
+M1 = Path(os.environ.get("BIZR_M1_RUN") or ARCHIVED_M1)  # BIZR_M1_RUN: the run folder itself, from another checkout
 WEB_TEXT = "Industry estimates put Puerto Rico pest control revenue at about 60 million dollars in 2022."
 
 
-@unittest.skipUnless((M1 / "ledger.csv").exists(), f"the M1 run is not at {M1}")
+@unittest.skipUnless((M1 / "ledger.csv").exists(), NO_ARCHIVE)
 class ReconcileM1Test(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

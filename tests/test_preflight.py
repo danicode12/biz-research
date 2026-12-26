@@ -16,7 +16,7 @@ import merge
 import preflight
 import run_init
 import status
-from carry_fixture import M1, copy_real, finished_run
+from carry_fixture import M1, NO_ARCHIVE, copy_real, finished_run
 
 BASE = {"tier": "deep", "wave_cap": 8, "usage_per_job": 1.0, "carry": None, "gap_cap": 40}
 NUMBERS = "PR pest control receipts $34.2 million 2022, 442 workers, NAICS 561710, 633 CBP employees, 12.5% margin"
@@ -251,7 +251,7 @@ class FailClosedTest(unittest.TestCase):
                 self.assertRefused(new)
 
 
-@unittest.skipUnless(M1.is_dir(), "the archived M1 run is not on this machine")
+@unittest.skipUnless(M1.is_dir(), NO_ARCHIVE)
 class PreflightM1Test(unittest.TestCase):
     def test_the_carried_m1_run_starts(self):  # T7 (b) on the real folder: every M1 URL is public
         with tempfile.TemporaryDirectory() as d:

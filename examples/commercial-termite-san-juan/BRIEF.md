@@ -1,0 +1,15 @@
+# Brief
+
+<!-- Written by the conductor from the interview (owner-proxy.md answer sheet; the owner was not available), in the owner's words. Anything not said is "open". -->
+
+- **Decision this research feeds:** Whether a pest control company based in Puerto Rico should add commercial termite contracts in the San Juan metro over the next 3 years. The owner is advising or planning for such a company; the question is general, not about a named company.
+- **Question(s):** "Should a pest control company in Puerto Rico add commercial termite contracts in the San Juan metro over the next 3 years? How big is that segment, is it growing, and who serves it?"
+- **Alternatives being weighed:** (a) add commercial termite contracts; (b) stay with the current mix; (c) add commercial general pest control only; (d) delay and revisit.
+- **Geography and time window:** San Juan metro area, using the Census metro definition (state which municipios it covers; state the one geography and universe every headline number uses and convert data for other areas explicitly). A 3-year decision horizon (about 2027–2029), with about 10 years of history where data exists.
+- **What the owner already knows / has (documents, data):** The owner's earlier Quick run on the Puerto Rico pest control market (2026-11-08, `context/m1-quick/2026-11-08-pr-pest-control-market/`) and its lessons; reuse its sources and routes, re-verify any number relied on. Nothing else.
+- **Owner facts that could change the answer:** All unknown: "the owner has no data on this". The company's current accounts and how many are commercial: unknown. Number of crews and licensed applicators: unknown. Revenue: unknown. The most they would invest: unknown. The payback they would accept: unknown. Existing commercial relationships and referral channels: unknown. Willingness to wait: unknown. Whether competitors (large national chains or local firms) hold long-term contracts in the segment: unknown to the owner (a research question). The M1 brief recorded no owner facts for the owner's own business ([redacted]). Treat each unknown as a scenario, not a guess, and state which values would flip the recommendation.
+- **Deliverable(s):** brief.md, a two-page owner brief, and memo.md, the full analysis · model.xlsx (acceptable; the decision has revenue and investment dimensions)
+- **Effort tier:** Deep (confirmed)
+- **Stakes / how sure the answer must be:** Moderate risk appetite. The owner would act on a clear "yes, with conditions" or "no", but wants the likelihood and the confidence stated separately and the conditions made explicit.
+- **Preferred or banned sources:** Prefer official and primary sources (Census, BLS, Junta de Planificación, OCPR, ASG, PR Department of Agriculture, NOAA); search in Spanish and English; treat vendor market-size reports as CLAIMs. No sources banned. Nominal USD. Firecrawl is not available (WebSearch and WebFetch only).
+- **Open (not specified by the owner):** none beyond the unknown owner facts above; anything else uses the recommended default (recorded under PLAN.md Assumptions).

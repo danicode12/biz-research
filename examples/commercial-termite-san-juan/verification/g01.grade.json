@@ -1,0 +1,402 @@
+{
+ "pass": false,
+ "resolve_clean": true,
+ "items": [
+  {
+   "id": "K01",
+   "pass": true,
+   "note": "Answer is direct and two-sided by profile; likelihood (~65%, judgment weights) and confidence (low; moderate on A2/B no) stated separately."
+  },
+  {
+   "id": "K02",
+   "pass": true,
+   "note": "resolve.py clean on memo and brief."
+  },
+  {
+   "id": "K03",
+   "pass": true,
+   "note": "40-municipio list (OMB 15-01/20-01/23-01) and 82% receipts share, 58/87 establishments [c01-007, c01-010, c01-011, calc-014]."
+  },
+  {
+   "id": "K04",
+   "pass": true,
+   "note": "Top-down $1.08M/$1.81M and bottom-up $1.48M on same universe, bridge 1.37 [calc-117] explained. Minor: bottom-up calc rows type judgment constants outside the model; count share applied as revenue share (disclosed)."
+  },
+  {
+   "id": "K05",
+   "pass": true,
+   "note": "Growth table with several base years and named shocks; employment conflict explained."
+  },
+  {
+   "id": "K06",
+   "pass": true,
+   "note": "Species, building codes, construction, hotels, condos, inspections, regulation and NOAA base rate covered."
+  },
+  {
+   "id": "K07",
+   "pass": false,
+   "note": "Cement sales in ledger (c07-012, c07-013, c07-009) omitted; permit series absence (c07-034, c22-023) not disclosed; forecast dates and methods not stated."
+  },
+  {
+   "id": "K08",
+   "pass": true,
+   "note": "Three scenarios with weights, likelihood band, confidence and indicators with thresholds."
+  },
+  {
+   "id": "K09",
+   "pass": false,
+   "note": "Key judgment 3 says national accounts are closed to a local firm; cited rows do not support it and c19-013 points the other way."
+  },
+  {
+   "id": "K10",
+   "pass": true,
+   "note": "OCPR counts, median value, federal holders, municipal entry routes; MSA-only counts disclosed as blocked."
+  },
+  {
+   "id": "K11",
+   "pass": true,
+   "note": "Prices (mainland), contract form, licensing, equipment, margins, labour pay ratio."
+  },
+  {
+   "id": "K12",
+   "pass": true,
+   "note": "Owner facts stated unknown [brief] and modelled as Profiles A, A2, B."
+  },
+  {
+   "id": "K13",
+   "pass": true,
+   "note": "Sub-segment headroom table with direction per segment."
+  },
+  {
+   "id": "K14",
+   "pass": false,
+   "note": "Lever table gives $ ranges and investment but no per-alternative timeline or confidence."
+  },
+  {
+   "id": "K15",
+   "pass": true,
+   "note": "Ranked plan, 100-day steps, end-2027 gate that the base case passes, forward-looking, stop rules."
+  },
+  {
+   "id": "K16",
+   "pass": true,
+   "note": "Three flip facts with values ($12.2k add-on cost, payback, margin, share, size)."
+  },
+  {
+   "id": "K17",
+   "pass": true,
+   "note": "Hawaii, Florida, Copesan analogues with transferability caveats."
+  }
+ ],
+ "failures": [
+  {
+   "item": "K09",
+   "kind": "writing",
+   "severity": "critical",
+   "note": "Key judgment 3 ('national accounts are closed to a local firm') and Alternatives ('A small operator can win named commercial accounts directly. Less likely...') rest on c32-012/c32-013, which show only that Copesan now sits inside Rentokil. The ledger says Copesan works through an alliance of regional partner firms (c19-013, 2025), a 2015 notice named a San Juan firm (Best Deal Exterminating) as its PR provider (c08-028, blocked), and the current PR partner is unknown (c32-016 not_found; memo table also says 'current PR subcontractor unknown'). Restate: national accounts are routed through Rentokil's network; whether a local partner still serves them in PR is unknown."
+  },
+  {
+   "item": "brief",
+   "kind": "writing",
+   "severity": "critical",
+   "note": "Brief 'Why' bullet: Rentokil 'holds the national hotel, retail and pharma accounts' [c32-012] claims more than the memo or the row supports (c32-012 is the global Terminix/Copesan acquisition; no row puts PR national hotel/retail/pharma accounts with Rentokil; memo says the PR subcontractor is unknown)."
+  },
+  {
+   "item": "brief",
+   "kind": "writing",
+   "severity": "critical",
+   "note": "Brief: 'Termite on its own is worth about $10,000 at best' misstates the memo: stand-alone staged expected value is +$12.1k [calc-249] and its strong case +$49.9k [calc-242]; stand-alone go is +$4.5k [calc-247]. Say 'about $12,000 expected (staged)'."
+  },
+  {
+   "item": "residue",
+   "kind": "writing",
+   "severity": "critical",
+   "note": "Brief 'What we could not find' says no Puerto Rico 'contract award amount for commercial termite work' was found, but the ledger (and the memo) has PR federal termite awards: c29-001 (VA San Juan termite, $211,332), c29-003 (Army termite, $19,364), c16-020 and other c16 orders ($3,300-$86,776). Narrow to PR government (municipal/agency) termite award amounts (c31-016 not_found)."
+  },
+  {
+   "item": "K07",
+   "kind": "writing",
+   "severity": "critical",
+   "note": "Leading indicators incomplete: PR cement sales are in the ledger (c07-012: 1.26M bags June 2026, -3.5% y/y; c07-013: Q2 2026 -1.6%; c07-009 PR-EAI -0.6% y/y) and are a downside signal for the low case, but the memo omits them; construction permits were not found or blocked (c07-034, c22-023, c22-024) and the memo does not say so; the JP and Estudios Técnicos forecasts are given without their publication dates and methods (c07-002 Oct 2025 base scenario; c07-025 Feb 2026 baseline)."
+  },
+  {
+   "item": "K14",
+   "kind": "writing",
+   "severity": "critical",
+   "note": "Lever table (alternatives a-d) lacks a timeline and a confidence for each alternative; the checklist requires $ range, investment, timeline and confidence per lever (a03 carries a confidence column the memo dropped)."
+  },
+  {
+   "item": "claims",
+   "kind": "analysis",
+   "severity": "critical",
+   "note": "Memo says the joint plan 'does not depend on' segment size (Other flip values: Segment size; L3 rebuttal), citing calc-278, which is the stand-alone go break-even. The joint plan rows depend on segment size: calc-289 inputs include calc-092 and calc-118 (the (c) pool, itself from the top-down calc-103). Add a model.xlsx row for the joint staged EV at the size minimum (calc-095) or its break-even segment size, and restate."
+  },
+  {
+   "item": "model",
+   "kind": "analysis",
+   "severity": "minor",
+   "note": "Bottom-up segment rows calc-076..calc-082 type judgment constants into the method (e.g. a*b*0.015*1500, a*0.10*2500, a*0.40*10000) outside model.xlsx; they feed calc-083/calc-104 used in the bridge and Alternatives. Disclosed as judgments; move them into the model."
+  },
+  {
+   "item": "comparability",
+   "kind": "analysis",
+   "severity": "minor",
+   "note": "calc-067 applies a 17% count share of US post-construction treatments [c14-023] as the commercial share of all termite revenue; disclosed as a count share, and the vendor sensitivity is shown."
+  },
+  {
+   "item": "claims",
+   "kind": "writing",
+   "severity": "minor",
+   "note": "Size bridge: '$1,100 for a typical treatment job [c12-007]' omits that the row is a residential job price."
+  },
+  {
+   "item": "claims",
+   "kind": "writing",
+   "severity": "minor",
+   "note": "'Puerto Rico public buyers buy termite treatment as one lump sum per building [c29-005]' (key judgment 1, Alternatives, brief) generalises from one Department of Education bid form; the VA termite contract [c29-001, c29-004] was annual with options."
+  }
+ ],
+ "judgments": [
+  {
+   "number": "35%",
+   "ok": true,
+   "note": "Entrant weak weight; reasoning nearby (Rentokil >=36% floor and Copesan accounts) and labelled a judgment weight."
+  },
+  {
+   "number": "$4k-a-year",
+   "ok": true,
+   "note": "Add-on fixed cost; justified (CE, bait monitoring, liability rider) with the $12.2k break-even cushion [calc-292]."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Self-performed termite margin; justified below the 58% all-services benchmark [c31-005] citing undercutting [c31-013]."
+  },
+  {
+   "number": "5%",
+   "ok": true,
+   "note": "Retreat reserve; justified by the 1.9% callback rate [c12-011] plus labour."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Fumigation share / weak weight / low-scenario weight; reasoning stated (drywood pressure c05-004 vs 16% offering fumigation c12-012; red-team downside facts r01-001, r01-002)."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Self-performed termite margin; justified below the 58% all-services benchmark [c31-005] citing undercutting [c31-013]."
+  },
+  {
+   "number": "5%",
+   "ok": true,
+   "note": "Retreat reserve; justified by the 1.9% callback rate [c12-011] plus labour."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Fumigation share / weak weight / low-scenario weight; reasoning stated (drywood pressure c05-004 vs 16% offering fumigation c12-012; red-team downside facts r01-001, r01-002)."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Fumigation share / weak weight / low-scenario weight; reasoning stated (drywood pressure c05-004 vs 16% offering fumigation c12-012; red-team downside facts r01-001, r01-002)."
+  },
+  {
+   "number": "50%",
+   "ok": true,
+   "note": "Base outlook weight or storm-loss share; reasoning stated (forecasters disagree; no PR operator loss figure, listed in Residue)."
+  },
+  {
+   "number": "20%",
+   "ok": true,
+   "note": "High/strong weight; reasoning stated in the weights paragraph."
+  },
+  {
+   "number": "30/50/20",
+   "ok": true,
+   "note": "Outlook weights; reasoning stated (red-team downside, undisbursed money still to spend to 2035)."
+  },
+  {
+   "number": "$4k",
+   "ok": true,
+   "note": "Add-on cost after pilot; justified as above."
+  },
+  {
+   "number": "($2k",
+   "ok": true,
+   "note": "Pilot-year add-on cost; judgment, no PR cost data, stated."
+  },
+  {
+   "number": "$10k",
+   "ok": true,
+   "note": "Stand-alone fixed cost or gate margin test (= $4k+$4k+$2k); derivation stated."
+  },
+  {
+   "number": "20%",
+   "ok": true,
+   "note": "High/strong weight; reasoning stated in the weights paragraph."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Self-performed termite margin; justified below the 58% all-services benchmark [c31-005] citing undercutting [c31-013]."
+  },
+  {
+   "number": "35%",
+   "ok": true,
+   "note": "Entrant weak weight; reasoning nearby (Rentokil >=36% floor and Copesan accounts) and labelled a judgment weight."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Fumigation share / weak weight / low-scenario weight; reasoning stated (drywood pressure c05-004 vs 16% offering fumigation c12-012; red-team downside facts r01-001, r01-002)."
+  },
+  {
+   "number": "$6.0k",
+   "ok": true,
+   "note": "Launch cost for (c); thin but stated as the analyst's sizing of a launch on existing routes with no PR cost data."
+  },
+  {
+   "number": "$2k",
+   "ok": true,
+   "note": "Pilot cost / bait stock; judgment, no PR cost data, stated."
+  },
+  {
+   "number": "$6.0k",
+   "ok": true,
+   "note": "Launch cost for (c); thin but stated as the analyst's sizing of a launch on existing routes with no PR cost data."
+  },
+  {
+   "number": "$2.0k",
+   "ok": true,
+   "note": "Staged pilot cost; judgment, stated."
+  },
+  {
+   "number": "$4k",
+   "ok": true,
+   "note": "Add-on cost after pilot; justified as above."
+  },
+  {
+   "number": "$6.0k",
+   "ok": true,
+   "note": "Launch cost for (c); thin but stated as the analyst's sizing of a launch on existing routes with no PR cost data."
+  },
+  {
+   "number": "($6.0k",
+   "ok": true,
+   "note": "Same launch cost; stated as judgment."
+  },
+  {
+   "number": "$2k",
+   "ok": true,
+   "note": "Pilot cost / bait stock; judgment, no PR cost data, stated."
+  },
+  {
+   "number": "$10k",
+   "ok": true,
+   "note": "Stand-alone fixed cost or gate margin test (= $4k+$4k+$2k); derivation stated."
+  },
+  {
+   "number": "$2k",
+   "ok": true,
+   "note": "Pilot cost / bait stock; judgment, no PR cost data, stated."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Self-performed termite margin; justified below the 58% all-services benchmark [c31-005] citing undercutting [c31-013]."
+  },
+  {
+   "number": "35%",
+   "ok": true,
+   "note": "Entrant weak weight; reasoning nearby (Rentokil >=36% floor and Copesan accounts) and labelled a judgment weight."
+  },
+  {
+   "number": "$4k",
+   "ok": true,
+   "note": "Add-on cost after pilot; justified as above."
+  },
+  {
+   "number": "1–4%",
+   "ok": true,
+   "note": "Share paths; justified (below Rentokil floor, cross-sell only to existing accounts, no PR entrant data)."
+  },
+  {
+   "number": "$10k",
+   "ok": true,
+   "note": "Stand-alone fixed cost or gate margin test (= $4k+$4k+$2k); derivation stated."
+  },
+  {
+   "number": "0%",
+   "ok": true,
+   "note": "Indicator threshold; reasoning stated (first sign the low path is under way)."
+  },
+  {
+   "number": "60%",
+   "ok": true,
+   "note": "CDBG-DR draw threshold; reasoning stated vs 50.1% drawn and 67.9% expected [c22-016]."
+  },
+  {
+   "number": "3",
+   "ok": true,
+   "note": "RFQ count threshold; reasoning stated (makes the public channel worth a bid budget)."
+  },
+  {
+   "number": "60%",
+   "ok": true,
+   "note": "CDBG-DR draw threshold; reasoning stated vs 50.1% drawn and 67.9% expected [c22-016]."
+  },
+  {
+   "number": "3",
+   "ok": true,
+   "note": "RFQ count threshold; reasoning stated (makes the public channel worth a bid budget)."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Self-performed termite margin; justified below the 58% all-services benchmark [c31-005] citing undercutting [c31-013]."
+  },
+  {
+   "number": "30/50/20",
+   "ok": true,
+   "note": "Outlook weights; reasoning stated (red-team downside, undisbursed money still to spend to 2035)."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Fumigation share / weak weight / low-scenario weight; reasoning stated (drywood pressure c05-004 vs 16% offering fumigation c12-012; red-team downside facts r01-001, r01-002)."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Self-performed termite margin; justified below the 58% all-services benchmark [c31-005] citing undercutting [c31-013]."
+  },
+  {
+   "number": "50%",
+   "ok": true,
+   "note": "Base outlook weight or storm-loss share; reasoning stated (forecasters disagree; no PR operator loss figure, listed in Residue)."
+  },
+  {
+   "number": "$6,000",
+   "ok": true,
+   "note": "Brief launch cost; same judgment as memo."
+  },
+  {
+   "number": "$2,000",
+   "ok": true,
+   "note": "Brief bait stock; same judgment as memo."
+  },
+  {
+   "number": "$4,000",
+   "ok": true,
+   "note": "Brief add-on cost; same judgment as memo."
+  },
+  {
+   "number": "$10,000",
+   "ok": true,
+   "note": "Brief gate margin test; same as memo derivation."
+  }
+ ],
+ "dissent": ""
+}

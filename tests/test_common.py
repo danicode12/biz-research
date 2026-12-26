@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ class CommonTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"B": "9"}):
                 self.assertEqual(common.load_keys(f), {"A": "1", "B": "9"})
 
+    @unittest.skipUnless(common.KEYS_FILE.exists(), "config/shared-keys.env is not in this copy")
     def test_shared_keys_file_has_both_keys(self):
         keys = common.load_keys()
         self.assertTrue(keys.get("CENSUS_API_KEY"))
@@ -81,6 +83,7 @@ class CommonTest(unittest.TestCase):
         self.assertIsNone(common.parse_iso("nope"))
         self.assertIsNone(common.parse_iso(None))
 
+    @unittest.skipUnless(shutil.which("ps"), "ps is not installed")
     def test_process_start_ignores_locale_and_timezone(self):
         # the lock compares start times across sessions; a different locale or TZ must not make a live owner look dead
         with mock.patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8", "TZ": "Asia/Tokyo"}):

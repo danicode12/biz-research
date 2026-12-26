@@ -1,0 +1,405 @@
+{
+ "pass": true,
+ "resolve_clean": true,
+ "items": [
+  {
+   "id": "K01",
+   "pass": true,
+   "note": "Answer is direct and two-sided by profile; likelihood (likely 55-80%, ~65% judgment weights, calc-339) and confidence (low; moderate on A2/B no) stated separately."
+  },
+  {
+   "id": "K02",
+   "pass": true,
+   "note": "resolve.py clean on memo and brief (no dangling, unusable, uncited, mismatched; not_in_memo empty)."
+  },
+  {
+   "id": "K03",
+   "pass": true,
+   "note": "40-municipio list (OMB 15-01/20-01/23-01) and 82% receipts share, 58/87 establishments [c01-007, c01-010, c01-011, calc-014]; customer-location conversion 0.848 [calc-116]."
+  },
+  {
+   "id": "K04",
+   "pass": true,
+   "note": "Top-down $1.08M/$1.81M and bottom-up $1.48M on the same universe (ex condos), bridge ratios 1.37/0.82 from model rows [calc-365, calc-366]; gap explained; bottom-up inputs now in model.xlsx (g01 minor fixed)."
+  },
+  {
+   "id": "K05",
+   "pass": true,
+   "note": "Growth table over several base years with named shocks; employment conflict explained."
+  },
+  {
+   "id": "K06",
+   "pass": true,
+   "note": "Species, building codes, construction, hotels, condos, inspections, regulation and NOAA base rate covered; no-data statements match ledger (c05-015, c24-020 not_found)."
+  },
+  {
+   "id": "K07",
+   "pass": true,
+   "note": "Fixed since g01: JP (Oct 2025, base scenario) and Estudios Tecnicos (Feb 2026, baseline) with dates and methods; cement sales and PR-EAI added [c07-012, c07-013, c07-009]; missing permit data disclosed and consistent with ledger (c07-034, c22-027 not_found; c22-023/c22-024 blocked; c04-037 is residential-only BPS)."
+  },
+  {
+   "id": "K08",
+   "pass": true,
+   "note": "Three scenarios with weights, probability-weighted 2029 size from model [calc-279], likelihood band, confidence, indicators with thresholds."
+  },
+  {
+   "id": "K09",
+   "pass": true,
+   "note": "Fixed since g01: national-account statement now matches c19-013/c32-012/c32-013 and c32-016 not_found; Rentokil floor, Terminix, Copesan, Orkin, Ecolab, local firms, concentration [calc-188]."
+  },
+  {
+   "id": "K10",
+   "pass": true,
+   "note": "OCPR counts and first-page median, municipal entry routes, ASG RUL, federal holders and offers; MSA-only counts disclosed as blocked (c26-014)."
+  },
+  {
+   "id": "K11",
+   "pass": true,
+   "note": "Mainland unit prices, PR contract forms, licensing, equipment, margins, PR/US wage ratio."
+  },
+  {
+   "id": "K12",
+   "pass": true,
+   "note": "Owner facts stated unknown [brief, owner facts only] and modelled as Profiles A, A2, B."
+  },
+  {
+   "id": "K13",
+   "pass": true,
+   "note": "Sub-segment headroom table with direction per segment; condo contracting law."
+  },
+  {
+   "id": "K14",
+   "pass": true,
+   "note": "Fixed since g01: lever table now gives $ range, investment, timeline and confidence for (a)-(d)."
+  },
+  {
+   "id": "K15",
+   "pass": true,
+   "note": "Ranked plan, 100-day steps, end-2027 gate the base case ($14,267) passes [calc-175, calc-280], forward-looking (sunk pilot excluded), stop rules."
+  },
+  {
+   "id": "K16",
+   "pass": true,
+   "note": "Three flip facts with values ($12.2k add-on cost, payback, margin 22%/19.4%, share 3.5%, size $0.59M/$1.21M)."
+  },
+  {
+   "id": "K17",
+   "pass": true,
+   "note": "Hawaii, Florida, Copesan analogues with transferability caveats."
+  }
+ ],
+ "failures": [],
+ "judgments": [
+  {
+   "number": "35%",
+   "ok": true,
+   "note": "Memo: weak outcome weight 35% [J]; raised from 30% after the red team because of Rentokil concentration and Copesan inside it; reasoning stated in K12 section."
+  },
+  {
+   "number": "$4k-a-year",
+   "ok": true,
+   "note": "Add-on fixed cost $4k/yr [J], justified as CE, bait-monitoring time and liability rider on an existing route; cushion to the $12.2k break-even [calc-292] reported."
+  },
+  {
+   "number": "(1.5%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "$1,500",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "(30%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "$5,000",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "(10%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "$2,500",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "(10%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "$3,000",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "(40%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "$10,000",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "(40%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "$3,000",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "10%",
+   "ok": true,
+   "note": "Bottom-up treated share or price [J]; stated as judgment because no PR penetration or commercial price exists; rising with building size justified by the VA order average [calc-026]; now named inputs in model.xlsx."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "5%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "5%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Outlook scenario weights 30/50/20 [J]; justified by red-team downside facts (r01-001, r01-002) balanced by funds still to spend to 2035 (c07-023)."
+  },
+  {
+   "number": "50%",
+   "ok": true,
+   "note": "Outlook scenario weights 30/50/20 [J]; justified by red-team downside facts (r01-001, r01-002) balanced by funds still to spend to 2035 (c07-023)."
+  },
+  {
+   "number": "20%",
+   "ok": true,
+   "note": "Outlook scenario weights 30/50/20 [J]; justified by red-team downside facts (r01-001, r01-002) balanced by funds still to spend to 2035 (c07-023)."
+  },
+  {
+   "number": "30/50/20",
+   "ok": true,
+   "note": "Outlook scenario weights 30/50/20 [J]; justified by red-team downside facts (r01-001, r01-002) balanced by funds still to spend to 2035 (c07-023)."
+  },
+  {
+   "number": "$4k",
+   "ok": true,
+   "note": "Owner-side cost sizing [J] (no PR cost data); disclosed as analyst sizing of a launch on existing routes with the break-even cushion."
+  },
+  {
+   "number": "($2k",
+   "ok": true,
+   "note": "Owner-side cost sizing [J] (no PR cost data); disclosed as analyst sizing of a launch on existing routes with the break-even cushion."
+  },
+  {
+   "number": "$10k",
+   "ok": true,
+   "note": "Owner-side cost sizing [J] (no PR cost data); disclosed as analyst sizing of a launch on existing routes with the break-even cushion."
+  },
+  {
+   "number": "20%",
+   "ok": true,
+   "note": "Entrant outcome weights [J]; weak weight change justified; labelled as judgment weights, not measured frequency."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Entrant outcome weights [J]; weak weight change justified; labelled as judgment weights, not measured frequency."
+  },
+  {
+   "number": "35%",
+   "ok": true,
+   "note": "Entrant outcome weights [J]; weak weight change justified; labelled as judgment weights, not measured frequency."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Entrant outcome weights [J]; weak weight change justified; labelled as judgment weights, not measured frequency."
+  },
+  {
+   "number": "$6.0k",
+   "ok": true,
+   "note": "Lever-table investment [J]; same sizing as the Profile A text, disclosed as judgment; rig price sourced [c20-020]."
+  },
+  {
+   "number": "$2k",
+   "ok": true,
+   "note": "Lever-table investment [J]; same sizing as the Profile A text, disclosed as judgment; rig price sourced [c20-020]."
+  },
+  {
+   "number": "$6.0k",
+   "ok": true,
+   "note": "Lever-table investment [J]; same sizing as the Profile A text, disclosed as judgment; rig price sourced [c20-020]."
+  },
+  {
+   "number": "$2.0k",
+   "ok": true,
+   "note": "Lever-table investment [J]; same sizing as the Profile A text, disclosed as judgment; rig price sourced [c20-020]."
+  },
+  {
+   "number": "$4k",
+   "ok": true,
+   "note": "Lever-table investment [J]; same sizing as the Profile A text, disclosed as judgment; rig price sourced [c20-020]."
+  },
+  {
+   "number": "$6.0k",
+   "ok": true,
+   "note": "Lever-table investment [J]; same sizing as the Profile A text, disclosed as judgment; rig price sourced [c20-020]."
+  },
+  {
+   "number": "($6.0k",
+   "ok": true,
+   "note": "Start-up investment [J]; reasoning stated in the same paragraph."
+  },
+  {
+   "number": "$2k",
+   "ok": true,
+   "note": "Start-up investment [J]; reasoning stated in the same paragraph."
+  },
+  {
+   "number": "$10k",
+   "ok": true,
+   "note": "Gate margin test $10k [J] = two years of add-on cost plus bait stock ($4k+$4k+$2k [J]); arithmetic stated; base case passes."
+  },
+  {
+   "number": "$2k",
+   "ok": true,
+   "note": "Gate margin test $10k [J] = two years of add-on cost plus bait stock ($4k+$4k+$2k [J]); arithmetic stated; base case passes."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Margin-build judgment (45% self-performed, 5% retreat reserve, 30% fumigation share); each justified against c31-005/c31-013, c12-011 and c05-004/c12-012."
+  },
+  {
+   "number": "35%",
+   "ok": true,
+   "note": "Weak weight 35% [J], justified by concentration finding."
+  },
+  {
+   "number": "$4k",
+   "ok": true,
+   "note": "Linchpin restates $4k [J] with justification and flip value."
+  },
+  {
+   "number": "1\u20134%",
+   "ok": true,
+   "note": "Share paths 1-4% [J]; justified (below Rentokil floor, cross-sell to existing accounts only; no PR entrant data)."
+  },
+  {
+   "number": "$10k",
+   "ok": true,
+   "note": "Gate margin test $10k [J] = two years of add-on cost plus bait stock ($4k+$4k+$2k [J]); arithmetic stated; base case passes."
+  },
+  {
+   "number": "0%",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "60%",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "6",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "3",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "60%",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "3",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "6",
+   "ok": true,
+   "note": "Indicator threshold [J]; reasoning given in the paragraph under the indicator table."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Historical 45% [J] in change log; not load-bearing."
+  },
+  {
+   "number": "30%",
+   "ok": true,
+   "note": "Residue restates the 30% [J] fumigation share as an open input."
+  },
+  {
+   "number": "45%",
+   "ok": true,
+   "note": "Residue restates the 45% [J] as an open input; ledger confirms no benchmark (c12-035 not_found, c12-031 blocked)."
+  },
+  {
+   "number": "50%",
+   "ok": true,
+   "note": "Storm loss 50% [J]; ledger has no PR operator loss figure (Rentokil group drag only); disclosed."
+  },
+  {
+   "number": "$6,000",
+   "ok": true,
+   "note": "Owner-side cost sizing [J] (no PR cost data); disclosed as analyst sizing of a launch on existing routes with the break-even cushion."
+  },
+  {
+   "number": "$2,000",
+   "ok": true,
+   "note": "Owner-side cost sizing [J] (no PR cost data); disclosed as analyst sizing of a launch on existing routes with the break-even cushion."
+  },
+  {
+   "number": "$4,000",
+   "ok": true,
+   "note": "Owner-side cost sizing [J] (no PR cost data); disclosed as analyst sizing of a launch on existing routes with the break-even cushion."
+  },
+  {
+   "number": "$10,000",
+   "ok": true,
+   "note": "Gate margin test $10k [J] = two years of add-on cost plus bait stock ($4k+$4k+$2k [J]); arithmetic stated; base case passes."
+  }
+ ],
+ "dissent": "Round 2: all g01 critical failures are fixed (K07 indicators and dates, K09 national accounts, K14 timeline and confidence, joint-plan size dependence via calc-347/calc-353, brief Rentokil and $12k statements, brief residue narrowed to agency/municipal awards). No new critical issues. Minor observations not raised as failures under the round-2 rule: (1) alternative (c)'s own judgment inputs (45% general-pest margin, $10k a year fixed cost, 0.5-2% share path in model.json) are not stated in the memo, though the uniform-margin (19.4%) and size-scale (0.435) break-evens bound them; (2) 'Federal termite awards ... 1-3 offers' cites c16-002 and c16-012, which are IPM/general pest awards; (3) the $33.5k 'half a technician' (calc-185) includes $10k of sales cost; (4) the brief's 'at worst it loses about $5,000' omits the memo's -$11.3k sells-nothing stress [calc-227]; (5) hotel pipeline 37% divides an LE San Juan city-market count by the PRTC Metro inventory; (6) brief body is ~930 words, at the limit."
+}

@@ -1,5 +1,6 @@
 # tests/test_analysis_dryrun.py
 """Analysis campaign dry run: stub agents drive the real scripts from carry-in to a validated reader job."""
+import importlib.util
 import json
 import shutil
 import sys
@@ -98,7 +99,8 @@ class AnalysisDryRunTest(unittest.TestCase):
              "claim": "run-rate margin"}]}))
         spec, problems = model.load_modules(run / "analysis" / "model")
         self.assertEqual(problems + model.check_spec(run, spec), [])
-        if shutil.which("soffice"):
+        # the workbook build needs LibreOffice and openpyxl (the skill venv); test_model.py covers it there
+        if shutil.which("soffice") and importlib.util.find_spec("openpyxl"):
             self.assertTrue(model.build(run, modules=run / "analysis" / "model")["ok"])
         # 6 tournament and 7 reader
         o1 = jobs.new_job(run, "strategist", {"key": "strategist:1"})

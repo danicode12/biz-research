@@ -2,6 +2,7 @@
 """Fixtures for the deep-carry tests: a small finished run with its _kb, and the two archived e2e runs (T1, T2),
 which tests copy to a temp dir and never write."""
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -10,7 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import jobs
 import merge
 
-E2E = Path("/path/to/Desktop/research-skill/scratch/e2e-runs")
+# The archived runs (about 75 MB of saved web pages) are not in the repository. BIZR_E2E_RUNS names their folder;
+# the default is where the development checkout keeps them. Tests that need them skip when they are absent.
+E2E = Path(os.environ.get("BIZR_E2E_RUNS") or Path(__file__).resolve().parents[2] / "scratch" / "e2e-runs")
+NO_ARCHIVE = "needs an archived end-to-end run, which is not in the repository (set BIZR_E2E_RUNS to its folder)"
 M1 = E2E / "2026-11-08-m1-quick" / "2026-11-08-pr-pest-control-market"
 M2 = E2E / "2026-11-08-m2-deep" / "2026-11-08-pr-commercial-termite"
 TEXT = "Receipts were 34 million dollars in 2022. The island had 442 workers."
