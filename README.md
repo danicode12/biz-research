@@ -4,7 +4,7 @@
 
 Ask an LLM a business question ("should we add this service line?") and it returns market sizes and growth rates with no way to check where they came from. `biz-research` is a Claude Code Skill that runs the question as a pipeline of agents and scripts in which every number in the answer must point to a quote found in a saved copy of its source. One added stage was tested against the Skill without it and did not improve the answers; those results are below.
 
-I built this because I was making real decisions on research an LLM had written, and I could not trace its numbers back to anything. I wanted every figure to arrive with the sentence it came from. Testing it taught me something I did not expect: the "depth" stage I had put the most work into did not beat the pipeline without it, so I shelved it.
+I built this because I was making real decisions on research an LLM had written, and I could not trace its numbers back to anything. I wanted every figure to arrive with the sentence it came from. Testing it taught me something I did not expect: the "depth" stage I had put the most work into did not beat the pipeline without it, so it now ships switched off by default.
 
 ## What a run looks like
 
