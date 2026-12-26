@@ -128,7 +128,7 @@ The planted flaws were the same in all three attempts. Only the held-out file ch
 
 ## 5. A real run, for scale
 
-One Campaign-tier run on a market-entry question about a regional service industry, from its generated status file (2026-11-09): 583 jobs, all done, 0 failed (484 verify, 67 collect, 15 estimate, 4 analyze, 4 write, 3 pilot review, 2 data pull, 2 grade, 1 gap-finder, 1 red team), 32 waves. Evidence rows 4,398, found 4,180, quotes verified in a saved snapshot 4,180. Checklist 19 of 25 items met, no mandatory item unmet. Grade: pass (`g02`).
+One Campaign-tier run on a market-entry question about a regional service industry, from its generated status file (2026-11-09): 583 jobs, all done, 0 failed (484 verify, 67 collect, 15 estimate, 4 analyze, 4 write, 3 pilot review, 2 data pull, 2 grade, 1 gap-finder, 1 red team), 32 waves. Evidence rows 4,398, found 4,180, quotes verified in a saved snapshot 4,180. Checklist 19 of 25 items met, no mandatory item unmet. Grade: pass (`g02`, the second grader pass).
 
 ## 6. Decisions recorded at close (2026-11-26)
 

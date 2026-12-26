@@ -44,6 +44,10 @@ Order of events on 2026-11-25 (UTC): commit 18:32:55; first wave of arm A 19:47:
 >
 > **Cost.** About 175 jobs plus the ledger, ≈0.4–0.5 Ultra week, and about 10 h of wall clock.
 
+Codes in the quoted text: A to D are the arms below. B1–B6 are the discovery bars defined in `playbooks/discovery.md`. D9 is the planted-flaw test of the red team, and trial #4 is the discovery question of the blind panel (both in [results.md](results.md)). P1–P4 and the bracketed tags `[r4-g]` and `[r4-a]` point to the private design documents and their review notes, which are not published. The cost line is in units of the author's subscription usage.
+
+The Power note covers a weak pass. It does not cover an uninformative fail: the key items were never checked as reachable from the evidence (see [evaluation.md](../evaluation.md), section 4).
+
 ## Arms (paraphrased)
 
 Each arm had its own project folder with a neutral, random run name, its own copy of the frozen evidence set and no shared content. The mapping from arm to run folder was sealed where no judge reads. All arms used the Deep tier, `claude-opus-5-5`, Firecrawl off and a 25% materiality level.

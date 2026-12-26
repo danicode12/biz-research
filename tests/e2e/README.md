@@ -1,4 +1,6 @@
-# M1 end-to-end Quick run (acceptance)
+# M1 end-to-end Quick run (acceptance test of milestone 1, the Quick tier)
+
+> Before publication this repository's history was filtered to remove API keys, private file paths and internal planning documents, so the commit ids cited in these notes refer to the private history and will not resolve here; the commits, their order and dates, and the Claude co-author trailers are otherwise unchanged.
 
 > Development record, lightly edited for publication. It reports the first full Quick-tier run (2026-11-08) and the defects it found. The archived run folders and review files it cites (`scratch/...`, `/tmp/...`) are not in this repository, and commit ids refer to the private development history. "Owner" means the author, who ran the session; "controller" is the Claude Code session that coordinated the build; "Task 22" and "Task 23" are steps of the build plan, which is not published. In the memo, one small local firm is named by a label ("Firm O").
 

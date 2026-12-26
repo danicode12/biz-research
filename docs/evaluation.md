@@ -1,6 +1,6 @@
 # Evaluation record
 
-On 2026-11-25 and 26 I tested an optional "depth" stage (tag `depth-v1.3`) against the Skill without it (tag `trial-baseline`). The stage did not make answers deeper. It stays in the code, off by default. Claude Code built the harness and ran the agents under my direction. All graders were Claude models.
+On 2026-11-25 and 26 I tested an optional "depth" stage (tag `depth-v1.3`) against the Skill without it (tag `trial-baseline`). I found no evidence that the stage made answers deeper; with two questions, two judges and the noise floor in section 4, the data cannot show more than that. It stays in the code, off by default. Claude Code built the harness and ran the agents under my direction. All graders were Claude models.
 
 ## 1. The questions
 
@@ -12,7 +12,7 @@ On 2026-11-25 and 26 I tested an optional "depth" stage (tag `depth-v1.3`) again
 
 ## 2. Fixed in advance
 
-**Hidden-insight test.** Pass rule, arms, judge prompt and the SHA-256 of a sealed answer key went into one commit: `86ac6a0`, 2026-11-25 13:32:55 -0500, "H1: pre-registration (pass rule, arms, judge prompts, key hash)". Key hash: `b9bd0307…f9316d`. The first arm launched 75 minutes later. The key held 5 items that 0 of 5 plain model samples produced, plus 1 planted implication. A first draw was discarded because 5 of 5 plain samples produced all 8 of its items.
+**Hidden-insight test.** Pass rule, arms, judge prompt and the SHA-256 of a sealed answer key went into one commit: `86ac6a0`, 2026-11-25 13:32:55 -0500, "H1: pre-registration (pass rule, arms, judge prompts, key hash)" (H1 was the working name of this test). Key hash: `b9bd0307…f9316d`. The first arm launched 75 minutes later. The key held 5 items that 0 of 5 plain model samples produced, plus 1 planted implication. A first draw was discarded because 5 of 5 plain samples produced all 8 of its items.
 
 **Blind panel.** The rubric fixed six criteria (1 to 10 each), both reading orders per judge, a prior each judge froze before opening either answer, and a win rule: preferred, deeper, and no more refuted claims, on both questions. It was last edited seven hours before the first depth arm launched. That rests on a file timestamp. The rubric was not committed until the project closed.
 
@@ -46,7 +46,7 @@ On both questions the Opus judge's preference flipped with reading order. No cla
 
 The rule needed depth-on to reach 3 of 5 and the planted item under both judges.
 
-**Planted-flaw test: passed on the last allowed attempt.**
+**Planted-flaw test: passed on the third and last allowed attempt, after two tuning rounds on the same four planted flaws.** The agent's instructions and the scorer were both changed between attempts (section 5), so the pass shows a regression test that now passes, not that the red team generalises.
 
 | Run | Planted caught | Held-out caught | False alarms | Status |
 |---|---|---|---|---|
@@ -63,7 +63,9 @@ Each rerun used a new held-out file.
 - **Blinding leaked.** A check agent given the Skill's memo template identified the arms, at high confidence on one question and medium on the other. In the hidden-insight test a section heading marked the depth memo. Judges were not told the arms or the hypothesis.
 - **Shortcuts in the preliminary panel.** No isolated rescoring, no pivotal repeats, claims pooled by hand.
 - **One model family** generated and graded everything.
-- **The red-team pass followed two fix rounds** on the same four planted flaws. Only the held-out items were fresh.
+- **The hidden-insight key was not validated.** Its items were written by a model and kept because no plain sample produced them. Nobody checked that they were true, derivable from the evidence or relevant to the decision, and the Opus judge scored every arm 0. The test may not have been passable, so its fail says as much about the key as about the stage.
+- **The red-team pass followed two fix rounds** on the same four planted flaws. Only the held-out items were fresh, and they were caught 3 of 3 even in run 1, where the agent could not open the analysis, so at that point they did not discriminate. One agent run per attempt, no repeats.
+- **No baseline and no test-retest.** Nothing here compares the Skill with a single Claude session or a human analyst. Run-to-run variation was not measured; the one informal comparison is in the [example's README](../examples/commercial-termite-san-juan/README.md).
 - **Not checkable from here.** The commit, the sealed key, the judging harness and the judges' output files are in a private workspace. This repository holds the text and the hashes.
 
 ## 5. What changed
@@ -83,4 +85,4 @@ Each rerun used a new held-out file.
 | Planted-flaw fixture, scorer, key | `tests/tools/redteam_fixture.py`, `tests/fixtures/depth/redteam-key.json` |
 | Red-team contract | `references/depth-modes.md`, `depth-redteam` |
 
-For scale, one real run of the Skill finished 583 jobs with 4,398 evidence rows, 4,180 of them with a quote verified against a saved page.
+For scale, one real run of the Skill finished 583 jobs with 4,398 evidence rows, 4,180 of them with a quote verified against a saved page (the check is applied when a row is added, so found rows pass it by construction).
